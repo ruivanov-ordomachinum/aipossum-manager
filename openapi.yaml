@@ -698,6 +698,25 @@ components:
         scopes: {type: array, items: {type: string}}
         key: {type: string, format: password, description: секрет однократно}
         created_at_ms: {type: integer, format: int64}
+    Updates:
+      type: object
+      required: [current, enabled, locked, available]
+      properties:
+        current: {type: string}
+        enabled: {type: boolean, description: ежедневная проверка включена}
+        locked: {type: boolean, description: выключена на узле (DGX_UPDATE_CHECK=0)}
+        available: {type: boolean, description: последний выпуск новее установленного}
+        checked_at_ms: {type: integer, format: int64}
+        error: {type: string, description: чем не удалась последняя проверка}
+        latest:
+          type: object
+          required: [version, url]
+          properties:
+            version: {type: string}
+            url: {type: string, description: страница выпуска}
+            published_at: {type: string}
+            notes: {type: string, description: описание выпуска (показывать как обычный текст)}
+            package: {type: boolean, description: к выпуску приложен подписанный пакет}
     About:
       type: object
       required: [product, version]
@@ -814,6 +833,40 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/RateLimited'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /updates:
+    get:
+      tags: [system]
+      summary: есть ли новая версия менеджера (последний выпуск на GitHub, по данным последней проверки)
+      operationId: getUpdates
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Updates'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    patch:
+      tags: [system]
+      summary: включить или выключить ежедневную проверку
+      operationId: setUpdates
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Updates'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /updates/check:
+    post:
+      tags: [system]
+      summary: проверить сейчас (анонимный запрос к api.github.com)
+      operationId: checkUpdates
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Updates'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /auth/login:
     post:
       tags: [auth]

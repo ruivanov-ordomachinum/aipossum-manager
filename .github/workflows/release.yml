@@ -1,0 +1,37 @@
+name: release-package
+# Пакет для узла с интернетом (без образов): собирается на arm64, прикладывается к опубликованному выпуску вместе с
+# суммой. Подпись добавляет владелец со своего компьютера (scripts/sign-release.sh) — ключа на GitHub нет.
+# Изменения самой сборки проверяются пробным пакетом (артефакт на неделю, к выпуску не прикладывается).
+on:
+  release: { types: [published] }
+  push:
+    paths: [scripts/release.sh, .github/workflows/release.yml, cp/requirements.lock]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  build:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: тег совпадает с версией в коде
+        if: github.event_name == 'release'
+        run: |
+          VER=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' cp/dgx_cp/__init__.py)
+          [ "$GITHUB_REF_NAME" = "v$VER" ] || { echo "тег $GITHUB_REF_NAME, а в коде $VER"; exit 1; }
+      - run: bash scripts/release.sh --no-images
+      - uses: actions/upload-artifact@v7
+        with: { name: package, path: "dist/*.tar*", retention-days: 7, if-no-files-found: error }
+  attach:
+    # право записи — только здесь: сборка (npm, pip) его не видит
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: package }
+      - run: sha256sum -c ./*.tar.sha256 && gh release upload "$GITHUB_REF_NAME" ./*.tar ./*.tar.sha256 --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}" }

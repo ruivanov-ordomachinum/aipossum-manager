@@ -239,7 +239,16 @@ export function agentMismatch(agentVersion: string | null | undefined, about: Ab
   return c !== about.commit;          // без «+коммит» (0.1.0-dev) — собран без метки версии, тоже не та сборка
 }
 
+/** Новая версия менеджера: итог последней проверки выпусков на GitHub. */
+export interface Updates {
+  current: string; enabled: boolean; locked: boolean; available: boolean; checked_at_ms?: number; error?: string;
+  latest?: { version: string; url: string; published_at?: string; notes?: string; package?: boolean };
+}
+
 export const api = {
+  updates: () => call<Updates>("GET", "/updates"),
+  setUpdateCheck: (enabled: boolean) => call<Updates>("PATCH", "/updates", { enabled }),
+  checkUpdates: () => call<Updates>("POST", "/updates/check"),
   chat: chatStream,
   about: () => call<About>("GET", "/about"),
   login: (username: string, password: string) =>

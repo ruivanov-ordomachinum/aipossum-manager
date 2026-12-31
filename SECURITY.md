@@ -26,5 +26,8 @@ repository). Do not open a public issue for them.
 - Agents connect to the CP over mTLS with certificates from the CP's own cluster CA, so a node can be revoked
   from the dashboard.
 - Code written by models during benchmarks runs in a network-less Docker sandbox with CPU and time limits.
+- Once a day the manager asks `api.github.com` for the latest release number, so it can tell an admin about a new version.
+  The request carries no data about the installation, and nothing is downloaded or installed. Turn it off on the Nodes
+  page or with `DGX_UPDATE_CHECK=0` in `cp.local.env`.
 - Dependency and image scanning: `.github/workflows/security.yml` (pip-audit, govulncheck, npm audit) and
   `scripts/spark/vulncheck.sh` (trivy on the node).

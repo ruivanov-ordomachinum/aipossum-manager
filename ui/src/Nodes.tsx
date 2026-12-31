@@ -3,6 +3,7 @@ import { agentMismatch, api, ApiError, atLeast, fmtAgo, fmtBytes, type About, ty
 import { usePoll } from "./usePoll";
 import { locale, tr } from "./i18n";
 import { NodeNetwork } from "./NodeNetwork";
+import { UpdatePanel } from "./Updates";
 
 export function Nodes({ user, onAuthLost }: { user: User; onAuthLost: () => void }) {
   const { data: nodes, err, refresh } = usePoll(api.nodes, 3000, onAuthLost);
@@ -130,6 +131,8 @@ export function Nodes({ user, onAuthLost }: { user: User; onAuthLost: () => void
           )}
         </div>
       )}
+
+      {admin && <UpdatePanel />}
     </>
   );
 }

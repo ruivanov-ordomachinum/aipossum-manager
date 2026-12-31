@@ -43,6 +43,8 @@ bash install.sh                     # installs into ~/dgx as systemd --user serv
 bash install.sh --lan               # the same, open to the local network: dashboard :8443, ComfyUI :8444, gateway :4000
 ```
 
+Releases after v0.4.0 also have a ready-made package without images under Assets, for nodes with internet access.
+
 The first admin password is in `~/dgx/admin.pw` (0600). The dashboard is served at `https://localhost:8443` and
 the gateway at `http://localhost:4000/v1`; with `--lan`, replace `localhost` with the node's address. Without it, use a tunnel:
 `ssh -L 8443:127.0.0.1:8443 <user>@<node>`. Run the same script to upgrade. Your own settings go in `~/dgx/cp.local.env`.

@@ -11,6 +11,7 @@ import { Engines } from "./Engines";
 import { Library } from "./Library";
 import { Models } from "./Models";
 import { Nodes } from "./Nodes";
+import { UpdateNotice } from "./Updates";
 import { Users } from "./Users";
 import { lang, rememberLang, tr, type Lang } from "./i18n";
 import { applyTheme, onThemeChange, theme, type Theme } from "./theme";
@@ -85,6 +86,7 @@ export function App() {
           <button className="btn" onClick={() => api.logout().finally(onAuthLost)}>{tr("Выйти")}</button>
         </div>
       </header>
+      {atLeast(user, "admin") && <UpdateNotice />}
       <main key={themeKey}>
         <ErrorBoundary resetKey={page}>
         {page === "cluster" && <ClusterPage user={user} onAuthLost={onAuthLost} />}

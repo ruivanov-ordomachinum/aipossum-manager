@@ -1,4 +1,4 @@
-"""dgx-cp: serve | migrate | create-admin | admin-token."""
+"""dgx-cp: serve | migrate | create-admin | admin-token | verify-package."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import logging
 import os
 import socket
 import sys
+from pathlib import Path
 
 from .config import Settings
 from .db import connect, migrate
@@ -92,7 +93,17 @@ def main(argv: list[str] | None = None) -> int:
     ca.add_argument("--password-stdin", action="store_true", help="прочитать пароль одной строкой из stdin")
     ca.add_argument("--if-missing", action="store_true", help="ничего не делать, если активный администратор уже есть")
     sub.add_parser("admin-token", help="токен API на 15 минут для скриптов узла (нужен доступ к каталогу data/)")
+    vp = sub.add_parser("verify-package", help="проверить подпись скачанного пакета (рядом нужны .sha256 и .sha256.sig)")
+    vp.add_argument("package", type=Path)
     a = p.parse_args(argv)
+    if a.cmd == "verify-package":
+        from .relsig import SignatureError, verify_package
+        try:
+            print(f"OK: подпись верна, sha256 {verify_package(a.package)}")
+        except SignatureError as e:
+            print(f"FAIL: {e}", file=sys.stderr)
+            return 1
+        return 0
     s = Settings()
 
     if a.cmd == "serve":

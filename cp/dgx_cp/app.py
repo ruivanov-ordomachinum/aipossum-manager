@@ -45,11 +45,13 @@ from .routes import (
     streams,
     system,
     ui,
+    updates,
     users,
     weights,
 )
 from .routes.models import request_stop, start_model
 from .thermal import ThermalPolicy
+from .updates import UpdateChecker
 from .webguard import OriginGuard, trust_proxies
 
 API_PREFIX = "/api/v1"
@@ -102,11 +104,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         watcher = AlertWatcher(con, s.prometheus_url) if s.prometheus_url else None
         if watcher:
             watcher.start()
+        app.state.updates.start()
         try:
             yield
         finally:
             app.state.bench.shutdown()                     # первым: прогон держит docker-процессы и не должен держать стоп CP
             monitor.stop_event.set()
+            app.state.updates.stop_event.set()
             if gw:
                 gw.stop_event.set()
                 gw.join(timeout=10)
@@ -133,6 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if svc and not svc.wait_idle(10):
                 log.warning("обработчики gRPC не завершились за 10 с")
             monitor.join(timeout=5)
+            app.state.updates.join(timeout=12)             # запрос к GitHub — не дольше 10 с
             close_db(con)
 
     app = FastAPI(title="AIPossum Manager CP", version=__version__, lifespan=lifespan,
@@ -147,11 +152,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.hub = Hub()
     app.state.dispatcher = Dispatcher(con, app.state.hub)
     app.state.dispatcher.image_links = ImageLinks()
-    app.state.agent_binary = AgentBinary(settings.data_dir.parent / "agent" / "dist" / "dgx-agent")
+    app.state.agent_binary = AgentBinary(s.data_dir.parent / "agent" / "dist" / "dgx-agent")
     app.state.dispatcher.cipher = app.state.cipher
     app.state.grpc_port = None
     app.state.gateway = None
     app.state.bench = BenchRunner(con, s.data_dir)
+    app.state.updates = UpdateChecker(con)
     errors.install(app)
     app.add_middleware(OriginGuard, prefix=API_PREFIX)
     app.add_middleware(TraceMiddleware)
@@ -160,7 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(system.router)                      # /healthz, /readyz для healthcheck
     for r in (system.router, system.about_router, auth.router, users.router, nodes.router, network.router, operations.router,
               engines.router, models.router, gateway.router, alerts.router, cluster.router, hf.router, weights.router,
-              bench.router, requests.router, streams.router, access_keys.router):
+              bench.router, requests.router, streams.router, access_keys.router, updates.router):
         app.include_router(r, prefix=API_PREFIX)
     app.include_router(gateway_proxy.router)              # /gateway/v1 → LiteLLM (RT-27), до SPA
     ui.mount(app, s.ui_dir)                                # последним: catch-all SPA
