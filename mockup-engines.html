@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DGX Spark — Движки и окружения</title>
+<style>
+  :root{--bg:#0b0f14;--panel:#121821;--panel2:#17202c;--line:#232e3d;--txt:#e6edf3;--dim:#8b98a9;
+    --gpu:#3fb950;--vllm:#58a6ff;--gguf:#d2a8ff;--warn:#f0b429;--bad:#ff5c5c;--ok:#7ee787}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--txt);font-size:14px}
+  header{display:flex;align-items:center;gap:16px;padding:14px 22px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header .logo{font-weight:700;font-size:17px}header .logo span{color:var(--gpu)}
+  .wrap{padding:20px 22px;max-width:1320px;margin:0 auto}
+  .crumbs{color:var(--dim);font-size:12px;margin-bottom:14px}.crumbs b{color:var(--txt)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:18px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .stat .label{color:var(--dim);font-size:12px}.stat .val{font-size:24px;font-weight:700;margin-top:4px}
+  .stat .sub{font-size:11px;color:var(--dim);margin-top:2px}
+  .col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:1000px){.col{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:16px;overflow:hidden}
+  .card .hd{padding:12px 16px;border-bottom:1px solid var(--line);font-weight:600;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+  .card .bd{padding:16px}
+  .pill{padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;display:inline-block}
+  .pill.v{background:rgba(88,166,255,.15);color:var(--vllm)}
+  .pill.g{background:rgba(210,168,255,.15);color:var(--gguf)}
+  .pill.ok{background:rgba(63,185,80,.15);color:var(--gpu)}
+  .pill.warn{background:rgba(240,180,41,.15);color:var(--warn)}
+  .pill.bad{background:rgba(255,92,92,.15);color:var(--bad)}
+  .pill.gray{background:#1f2937;color:var(--dim)}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-size:12px}
+  th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase}
+  tr.engine>td{background:var(--panel2);font-weight:700;font-size:13px}
+  tr.ver td{padding-left:28px}
+  .ver-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .compat{font-size:10px;padding:1px 6px;border-radius:4px;background:#1f2937;color:var(--dim)}
+  .btn-sm{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:11px}
+  .btn-sm:hover{border-color:var(--vllm)}
+  .btn-sm.del:hover{border-color:var(--bad);color:var(--bad)}
+  .env-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  .env-head h3{margin:0;font-size:13px}
+  .legend{display:flex;gap:16px;font-size:12px;color:var(--dim);margin-top:10px;flex-wrap:wrap}
+  .legend b{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+  canvas{width:100%;display:block}
+  .chart-box{position:relative;height:170px;width:100%}
+  .no-chart{display:flex;align-items:center;justify-content:center;height:100%;color:var(--dim);font-size:12px}
+  .footnote{font-size:11px;color:var(--dim);margin-top:10px;line-height:1.5}
+  footer{color:var(--dim);text-align:center;font-size:11px;padding:20px}
+</style></head>
+<body>
+<header><div class="logo">DGX <span>Spark</span> Control Plane</div></header>
+<div class="wrap">
+  <div class="crumbs">Движки и окружения · изоляция версий per engine-version</div>
+
+  <div class="grid">
+    <div class="stat"><div class="label">Движков</div><div class="val">2</div><div class="sub">vLLM · llama.cpp</div></div>
+    <div class="stat"><div class="label">Установлено версий</div><div class="val">5</div><div class="sub">vLLM x3 · llama.cpp x2</div></div>
+    <div class="stat"><div class="label">Активных окружений</div><div class="val">7</div><div class="sub">мап на модели</div></div>
+    <div class="stat"><div class="label">Overhead env (сумма)</div><div class="val" style="color:var(--warn)">6.4%</div><div class="sub">лимит ≥10% free</div></div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <div class="hd">Движки и версии <span class="pill gray">ARM64/aarch64</span></div>
+      <div class="bd" style="padding:0">
+        <table>
+          <tr class="engine"><td colspan="4">vLLM</td></tr>
+          <tr class="ver"><td><b>vllm 0.6.4.post1</b></td><td><span class="compat">CUDA 12.6</span></td><td><span class="pill ok">compatible</span></td><td style="text-align:right"><button class="btn-sm">7 моделей</button> <button class="btn-sm del">uninstall</button></td></tr>
+          <tr class="ver"><td><b>vllm 0.6.3</b></td><td><span class="compat">CUDA 12.4</span></td><td><span class="pill ok">compatible</span></td><td style="text-align:right"><button class="btn-sm">2 модели</button> <button class="btn-sm del">uninstall</button></td></tr>
+          <tr class="ver"><td><b>vllm nightly</b></td><td><span class="compat">CUDA 12.8-dev</span></td><td><span class="pill warn">beta</span></td><td style="text-align:right"><button class="btn-sm">3 модели</button> <button class="btn-sm del">uninstall</button></td></tr>
+          <tr class="engine"><td colspan="4">llama.cpp</td></tr>
+          <tr class="ver"><td><b>llama.cpp stable</b></td><td><span class="compat">NEON/arm64</span></td><td><span class="pill ok">compatible</span></td><td style="text-align:right"><button class="btn-sm">4 модели</button> <button class="btn-sm del">uninstall</button></td></tr>
+          <tr class="ver"><td><b>llama.cpp dev</b></td><td><span class="compat">NEON/arm64</span></td><td><span class="pill warn">dev</span></td><td style="text-align:right"><button class="btn-sm">1 модель</button> <button class="btn-sm del">uninstall</button></td></tr>
+        </table>
+        <div class="footnote">Ключ env = {engine}:{version}; одна версия = одно окружение. Кэширование между моделями одной версии. Проверка CUDA/torch против версии при выборе.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="hd">Окружения <span class="pill v">7 active</span></div>
+      <div class="bd" style="padding:0">
+        <table>
+          <thead><tr><th>env</th><th>kind</th><th>узел</th><th>overhead</th><th>статус</th></tr></thead>
+          <tbody>
+            <tr><td><code>env:vllm_0.6.4_post1</code></td><td><span class="pill v">conda</span></td><td>node-01..03</td><td>2.1%</td><td><span class="pill ok">ready</span></td></tr>
+            <tr><td><code>env:vllm_0.6.3</code></td><td><span class="pill v">conda</span></td><td>node-02</td><td>1.8%</td><td><span class="pill ok">ready</span></td></tr>
+            <tr><td><code>env:vllm_nightly</code></td><td><span class="pill g">container</span></td><td>node-01,04</td><td>3.4%</td><td><span class="pill ok">ready</span></td></tr>
+            <tr><td><code>env:llamacpp_stable</code></td><td><span class="pill g">uv</span></td><td>node-03,04</td><td>0.4%</td><td><span class="pill ok">ready</span></td></tr>
+            <tr><td><code>env:llamacpp_dev</code></td><td><span class="pill g">uv</span></td><td>node-04</td><td>0.3%</td><td><span class="pill warn">install</span></td></tr>
+          </tbody>
+        </table>
+        <div class="footnote">kind: conda=mamba env (default) · container=Podman+NVIDIA runtime · uv=venv (лёгкие сценарии). Overhead не учитывается в model memory; reserve headroom ≥10%.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="hd">Распределение памяти окружений по узлам (ГБ)</div>
+    <div class="bd"><div class="chart-box"><canvas id="envchart"></canvas></div>
+      <div class="legend">
+        <span><b style="background:var(--vllm)"></b>vLLM conda</span>
+        <span><b style="background:var(--gguf)"></b>vLLM container</span>
+        <span><b style="background:var(--gpu)"></b>llama.cpp uv</span>
+        <span><b style="background:#58a6ff"></b>Загрузка GPU</span>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>DGX Spark Control Plane · mockup — движки и окружения · данные демонстрационные</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+(function(){
+  // stacked bars per node (vLLM conda / container, llama.cpp uv) + GPU util line
+  var nodes=['node-01','node-02','node-03','node-04'];
+  var vllmConda=[18,12,22,16];
+  var vllmCont=[8,0,0,10];
+  var llmUv=[0,0,14,12];
+  var gpuUtil=[72,58,88,41];
+  var cv=document.getElementById('envchart');
+  if(!window.Chart){cv.parentNode.innerHTML='<div class="no-chart">Chart.js не загружен — нужен доступ к CDN</div>';return;}
+  Chart.defaults.color='#8b98a9';Chart.defaults.font.family="'Segoe UI',system-ui,sans-serif";
+  new Chart(cv,{data:{labels:nodes,datasets:[
+    {type:'bar',label:'vLLM conda (ГБ)',data:vllmConda,backgroundColor:'#58a6ff',stack:'s',borderWidth:0},
+    {type:'bar',label:'vLLM container (ГБ)',data:vllmCont,backgroundColor:'#d2a8ff',stack:'s',borderWidth:0},
+    {type:'bar',label:'llama.cpp uv (ГБ)',data:llmUv,backgroundColor:'#3fb950',stack:'s',borderWidth:0},
+    {type:'line',label:'Загрузка GPU (%)',data:gpuUtil,borderColor:'#58a6ff',pointBackgroundColor:'#58a6ff',pointBorderColor:'#0b0f14',pointRadius:4,pointStyle:'rectRot',borderWidth:2,tension:.3,yAxis:'y1'}
+  ]},
+  options:{responsive:true,maintainAspectRatio:false,animation:false,
+    plugins:{legend:{display:false}},
+    scales:{
+      x:{stacked:true,grid:{color:'#1c2632'},ticks:{font:{size:10}}},
+      y:{position:'left',min:0,max:160,ticks:{callback:function(v){return v+'GB';},font:{size:10}},grid:{color:'#1c2632'}},
+      y1:{position:'right',min:0,max:100,stacked:false,ticks:{callback:function(v){return v+'%';},font:{size:10}},grid:{drawOnChartArea:false}}
+    }}});
+})();</script>
+</body></html>

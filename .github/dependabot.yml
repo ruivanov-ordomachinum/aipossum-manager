@@ -1,0 +1,38 @@
+# Обновления зависимостей и security-PR. Коммитим в main сами — PR от Dependabot служат сигналом и готовым диффом.
+# cooldown: свежий релиз ждёт 5 дней (мажорный — 14): большинство сломанных/скомпрометированных версий отзывают
+# в первые дни. На security-обновления cooldown не действует — они приходят сразу.
+# minor+patch — одним PR на экосистему, мажорные — отдельными.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /ui
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5, semver-major-days: 14 }
+    groups: { ui: { update-types: [minor, patch] } }
+    # мажорные (React 19, TS 7, vite 8) — отдельной задачей; security-обновления приходят независимо от этого
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: npm
+    directory: /tools
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5, semver-major-days: 14 }
+  - package-ecosystem: gomod
+    directory: /agent
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5, semver-major-days: 14 }
+    groups: { go: { update-types: [minor, patch] } }
+  # CP: cp/uv.lock. PR Dependabot меняет только uv.lock — при переносе в main пересобрать экспорт:
+  #   cd cp && uv export --frozen --format requirements-txt --no-dev --no-emit-project --no-header -q > requirements.lock
+  - package-ecosystem: uv
+    directory: /cp
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5, semver-major-days: 14 }
+    groups: { cp: { update-types: [minor, patch] } }
+  - package-ecosystem: docker
+    directory: /docker/llamacpp-gb10
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5 }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5 }
+    groups: { actions: { update-types: [minor, patch] } }

@@ -1,0 +1,9 @@
+# Всё текстовое — с LF в рабочей копии на любой ОС: stage.tar собирается из рабочей копии Windows,
+# а на Spark CRLF ломает скрипты, Dockerfile и sed (2026-11-22, vllm-gb10-sec).
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.gguf binary

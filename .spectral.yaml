@@ -1,0 +1,6 @@
+extends: ["spectral:oas"]
+rules:
+  info-license: off
+  operation-operationId-unique: error
+  operation-tag-defined: warn
+  operation-description: off

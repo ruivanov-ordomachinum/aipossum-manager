@@ -1,0 +1,327 @@
+// DGX Spark Manager — wire protocol v0.3 (ADR-001 §7, protocol-mtls-grpc.md).
+// proto3; wire = protobuf (B10). Транспорт: агент → CP:18443, mTLS,
+// SAN spiffe://dgx.local/node/{id}, CA — собственный CA в CP (ADR-001 §8).
+syntax = "proto3";
+package dgx.v1;
+
+option go_package = "github.com/dgx-kit/agent/proto/dgxv1";
+
+// ─── Service ─────────────────────────────────────────────────────────────────
+
+// NodeChannel: агент инициирует единственное соединение к CP.
+service NodeChannel {
+  // Один долгоживущий bidi-поток: вверх — hello/heartbeat/телеметрия/ACK/прогресс,
+  // вниз — welcome/команды/отмена.
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+  // Продление leaf на 80% TTL (2880 с из 3600 с, ADR-000 B3).
+  rpc RotateCredential(RotateCredentialRequest) returns (RotateCredentialResponse);
+}
+
+// ─── Envelopes ───────────────────────────────────────────────────────────────
+
+message AgentMessage {
+  oneof msg {
+    Hello hello = 1;                                    // первое сообщение после mTLS
+    Heartbeat heartbeat = 2;                            // каждые 5 с
+    TelemetryEvent telemetry = 3;
+    CommandAck ack = 4;                                 // единственный ACK (B10)
+    CommandProgress progress = 5;
+    EnvironmentInfo env_status = 6;
+    WeightsInventory weights_inventory = 7;             // после WEIGHTS_SCAN/FETCH/DELETE
+    ModelLogs model_logs = 8;                           // ответ на MODEL_LOGS
+    NetResult net_result = 9;                           // ответ на NET
+  }
+}
+
+message ControlMessage {
+  oneof msg {
+    Welcome welcome = 1;                                // ответ на Hello
+    Command command = 2;
+    CancelCommand cancel = 3;
+  }
+}
+
+// ─── Core ────────────────────────────────────────────────────────────────────
+
+message ErrorInfo {
+  string code = 1;       // enum Error.code (ADR-000 §2): bad_request|unauthorized|forbidden|not_found|conflict|unprocessable|rate_limited|internal|unavailable
+  string message = 2;
+  map<string, string> details = 3;
+}
+
+message Capabilities {
+  string gpu_name = 1;                                  // "NVIDIA GB10"
+  string gpu_capability = 2;                            // "12.1"
+  string driver_version = 3;                            // "580.178.04"
+  string cuda_driver = 4;                               // "13.0"
+  string docker_version = 5;
+  int64 mem_total_bytes = 6;                            // измеренная память узла (ADR-001 §6)
+}
+
+message Hello {
+  string node_id = 1;
+  string agent_version = 2;
+  string device_fingerprint = 3;
+  int64 ts_ms = 4;                                      // epoch ms (ADR-000 §2)
+  Capabilities capabilities = 5;
+  repeated EnvironmentInfo environments = 6;            // образы, уже имеющиеся на узле
+  repeated string running_model_ids = 7;                // контейнеры dgx.managed, найденные при старте
+}
+
+message Welcome {
+  bool accepted = 1;
+  string cluster_id = 2;
+  string cp_node_id = 3;                                // назначенный узел CP (ADR-001 §5)
+  uint32 telemetry_interval_s = 4;                      // 1–10, по умолчанию 5
+  int64 ts_ms = 5;
+  ErrorInfo error = 6;
+}
+
+message Heartbeat {
+  string node_id = 1;
+  int64 ts_ms = 2;
+  uint32 models_active = 3;
+  repeated string running_model_ids = 4;                // живые контейнеры dgx.managed — CP сверяет со статусами
+}
+
+// ─── Telemetry (канон REST NodeTelemetry, B9/B11) ───────────────────────────
+
+message GpuInfo {
+  int32 index = 1;
+  string uuid = 2;
+  string name = 3;
+  int64 mem_free = 4;
+  int64 mem_total = 5;
+  int32 temp_c = 6;
+}
+
+message TelemetryEvent {
+  int64 ts_ms = 1;
+  string node_id = 2;
+  double gpu_util_pct = 3;
+  int32 gpu_temp_c = 4;
+  int64 gpu_mem_used = 5;
+  int64 gpu_mem_total = 6;
+  int32 soc_temp_c = 7;
+  int64 mem_used = 8;
+  int64 mem_total = 9;
+  int64 swap_used = 10;
+  double env_overhead_pct = 11;                         // % mem_total сверх бюджетов моделей
+  int64 disk_used = 12;
+  int64 disk_total = 13;
+  int32 nvme_temp_c = 14;
+  int32 power_w = 15;
+  int32 power_limit_w = 16;
+  int32 power_brake_cause = 17;
+  string power_brake_reason = 18;
+  int64 gpu_free = 19;
+  repeated GpuInfo gpus = 20;
+  int64 mem_used_unmanaged = 21;                        // память процессов вне CP (ADR-001 §6)
+  double cpu_util_pct = 22;                             // загрузка CPU, % всех ядер (/proc/stat между отсчётами)
+  double load1 = 23;                                    // load average за 1 мин
+}
+
+// ─── Commands ────────────────────────────────────────────────────────────────
+
+message Command {
+  string id = 1;                                        // = operation_id (REST B13)
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    START_MODEL = 1; STOP_MODEL = 2; RESTART_MODEL = 3; RELOAD_MODEL = 4;
+    DRAIN = 5;                                          // graceful stop всех моделей узла
+    ENV_INSTALL = 6; ENV_REMOVE = 7;
+    WEIGHTS_SCAN = 8; WEIGHTS_FETCH = 9; WEIGHTS_DELETE = 10;   // библиотека весов на узле
+    MODEL_LOGS = 11;                                    // хвост лога контейнера модели (docker logs --tail)
+    NET = 12;                                           // сеть узла через NetworkManager (NetOp.action)
+  }
+  Op op = 2;
+  int64 ts_ms = 3;
+  string model_id = 4;                                  // start/stop/restart/reload/logs
+  uint32 log_tail = 8;                                  // MODEL_LOGS: сколько строк (CP ограничивает)
+  oneof payload {
+    ModelSpec model = 5;
+    EnvInstallSpec env = 6;
+    WeightsOp weights = 7;
+    NetOp net = 9;
+  }
+}
+
+message NetOp {                                          // сеть узла (NetworkManager); изменения — с checkpoint и откатом
+  string action = 1;                                     // list|wifi_scan|wifi_connect|ipv4|confirm|rollback
+  string device = 2;                                     // интерфейс (wlP9s9, enP7s7)
+  string ssid = 3;                                       // wifi_connect
+  string psk = 4;                                        // wifi_connect: пароль, только в памяти агента; в реестр не пишется
+  string method = 5;                                     // ipv4: auto|manual
+  string address = 6;                                    // ipv4 manual: CIDR, 192.168.1.150/24
+  string gateway = 7;
+  repeated string dns = 8;
+  uint32 rollback_s = 9;                                 // откат, если не подтвердили (по умолчанию 90)
+  string checkpoint = 10;                                // confirm/rollback: путь checkpoint NM
+  bool force = 11;                                       // разрешить интерфейс канала к CP / сессии UI
+  string client_ip = 12;                                 // адрес браузера администратора: его интерфейс — только с force
+}
+
+message NetResult {
+  string command_id = 1;
+  string json = 2;                                       // результат действия (список интерфейсов, сети Wi-Fi, checkpoint)
+}
+
+message ModelLogs {
+  string command_id = 1;
+  string model_id = 2;
+  string text = 3;                                       // stdout+stderr контейнера, хвост
+  bool found = 4;                                        // контейнер модели есть на узле
+  string container_status = 5;                           // running|exited|created…
+  string command = 6;                                    // фактическая команда контейнера (entrypoint + args)
+  repeated string mounts = 7;                            // source:target[:ro] из docker inspect
+  string started_at = 8;
+}
+
+message WeightsOp {                                      // библиотека весов
+  repeated string roots = 1;                             // settings.mount_allowed_roots: где искать, под чем удалять
+  string cache_dir = 2;                                  // settings.weights_cache_dir (hub)
+  WeightsSpec fetch = 3;                                 // WEIGHTS_FETCH: скачать заранее
+  string path = 4;                                       // WEIGHTS_DELETE: запись библиотеки (каталог или первый шард GGUF)
+  string comfy_dir = 5;                                  // settings.comfyui_models_dir: модели ComfyUI <dir>/<категория>/<файл>
+}
+
+message WeightsEntry {
+  string path = 1;                                       // каталог модели или файл .gguf (первый шард)
+  string kind = 2;                                       // dir|gguf|hf|url|comfy (файл модели ComfyUI)
+  int64 size_bytes = 3;                                  // все файлы записи (все шарды GGUF)
+  bool complete = 4;                                     // hf/url: есть отметка завершённой загрузки; dir/gguf — true
+  int64 mtime_ms = 5;
+  string repo = 6;                                       // hf: owner/name (из имени каталога кэша)
+  string revision = 7;
+  string format = 8;                                     // safetensors|gguf|other
+  repeated string gguf_files = 9;                        // hf: файлы GGUF внутри каталога (первые шарды, без mmproj)
+  string category = 10;                                  // comfy: папка ComfyUI (checkpoints, loras, vae…)
+}
+
+message ComfyModelRef {                                  // модель, которую workflow объявляет в properties.models
+  string name = 1;                                       // имя файла
+  string directory = 2;                                  // категория ComfyUI
+  string url = 3;                                        // откуда скачать (HF resolve, прямая ссылка)
+}
+
+message ComfyWorkflow {                                  // сохранённый workflow ComfyUI (user/*/workflows/*.json)
+  string name = 1;                                       // путь относительно каталога workflows
+  repeated string uses = 2;                              // имена файлов моделей в widgets_values и properties.models
+  repeated ComfyModelRef models = 3;
+}
+
+message WeightsInventory {
+  repeated WeightsEntry entries = 1;
+  int64 scanned_at_ms = 2;
+  bool truncated = 3;                                    // больше лимита записей
+  repeated ComfyWorkflow comfy_workflows = 4;            // workflows рядом с comfy_dir (../user/*/workflows)
+}
+
+message CancelCommand {
+  string command_id = 1;
+  string reason = 2;
+}
+
+message WeightsSpec {                                    // ADR-001 §10
+  string source_kind = 1;                                // local|hf|url
+  string local_path = 2;
+  string hf_repo = 3;
+  string hf_file = 4;
+  string hf_revision = 5;
+  string hf_mode = 6;                                    // file|snapshot
+  string hf_token = 7;                                   // расшифрованный токен, только в памяти агента
+  string url = 8;
+  string sha256 = 9;
+  int64 size_bytes = 10;
+}
+
+message ModelSpec {                                      // снапшот модели для агента
+  string model_id = 1;
+  string name = 2;                                       // --served-model-name
+  string env_key = 3;                                    // {engine}:{version}
+  string image = 4;                                      // ref@digest
+  WeightsSpec weights = 5;
+  string task = 6;                                       // chat_completions|completions|embeddings
+  uint32 context_length = 7;                             // --max-model-len
+  int64 kv_cache_bytes = 8;                              // --kv-cache-memory-bytes (ADR-001 §6)
+  string kv_cache_dtype = 9;
+  uint32 n_parallel = 10;                                // --max-num-seqs / -np
+  uint32 batch_size = 11;
+  int32 n_gpu_layers = 12;                               // llama.cpp
+  string chat_template = 13;
+  string speculative_json = 14;                          // --speculative-config
+  repeated string extra_args = 15;
+  int32 serving_port = 16;                               // назначает CP, 18000–18999
+  int64 budget_bytes = 17;                               // weights + kv + overhead
+  uint32 start_timeout_s = 18;                           // по умолчанию 900
+  repeated Mount mounts = 19;                            // доп. bind-mount (патчи, кэши); CP проверил allowed roots
+  map<string, string> env = 20;                          // env контейнера, без секретов
+  WeightsSpec draft_weights = 21;                        // драфт speculative (hf — скачать перед запуском); путь = model в speculative_json
+  int64 memory_limit_bytes = 22;                         // docker --memory (cgroup): перерасход убивает контейнер, а не узел; 0 — без лимита
+  repeated string evict_dirs = 23;                       // корни весов узла: если вытеснения кэша самой модели мало — вытесняется и их кэш
+}
+
+message Mount {
+  string source = 1;                                     // путь на узле
+  string target = 2;                                     // путь в контейнере
+  bool read_only = 3;
+}
+
+message CommandAck {                                     // единственный ACK (B10)
+  string command_id = 1;
+  enum AckStatus { ACK_UNSPECIFIED = 0; ACK_ACCEPTED = 1; ACK_FAILED = 2; ACK_DONE = 3; }
+  AckStatus status = 2;
+  ErrorInfo error = 3;
+  int64 ts_ms = 4;
+}
+
+message CommandProgress {                                // прогресс долгих операций
+  string command_id = 1;
+  uint32 progress_pct = 2;
+  string message = 3;                                    // pull/build/download/loading
+  int64 ts_ms = 4;
+}
+
+// ─── Environments (OCI-образ на engine:version, ADR-001 §2) ─────────────────
+
+message EnvironmentKey {                                   // канон {engine}:{version}
+  string engine = 1;
+  string version = 2;
+}
+
+message EnvironmentInfo {
+  EnvironmentKey key = 1;
+  string image = 2;
+  string image_digest = 3;
+  enum EnvStatus { ENV_UNSPECIFIED = 0; INSTALLING = 1; INSTALLED = 2; REMOVING = 3; FAILED = 4; }
+  EnvStatus status = 4;                                    // environment_node.status (ADR-000 §2)
+  uint32 refcount = 5;
+  int64 installed_at_ms = 6;
+  string verify_output = 7;                                // vllm/torch/cuda/capability
+}
+
+message EnvInstallSpec {
+  EnvironmentKey key = 1;
+  string image = 2;                                        // ref для pull или тег результата build
+  string source = 3;                                       // pull|build
+  string build_ref = 4;                                    // путь к Dockerfile + sha коммита
+  string expected_digest = 5;                              // если задан — сверка после pull/build
+  int64 disk_quota_bytes = 6;
+  bool force = 7;
+  string image_url = 8;                                    // source=build: путь API CP с токеном, откуда взять образ (docker save), если его нет на узле
+}
+
+// ─── Credential rotation (B3) ───────────────────────────────────────────────
+
+message RotateCredentialRequest {
+  string node_id = 1;
+  string device_fingerprint = 2;
+  string public_key_pem = 3;                               // новый ключ leaf
+}
+
+message RotateCredentialResponse {
+  string leaf_cert_pem = 1;
+  string ca_bundle_pem = 2;
+  int64 expires_at_ms = 3;                                 // TTL 3600 с, renewal at 2880 с
+  ErrorInfo error = 4;
+}

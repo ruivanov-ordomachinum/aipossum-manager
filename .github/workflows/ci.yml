@@ -1,0 +1,86 @@
+name: stage0-gates
+on: [push, pull_request]
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: npm deps (js-yaml)
+        run: npm ci --prefix tools || npm install --prefix tools
+      - name: Spectral lint (openapi)
+        run: npx --yes @stoplight/spectral-cli lint -D severity=error openapi.yaml
+      - name: buf build (proto)
+        run: npx --yes @bufbuild/buf build proto/agent.proto
+      - name: SQLite migrations (clean + idempotent)
+        run: |
+          python3 db/migrate.py /tmp/m1.sqlite
+          python3 db/migrate.py /tmp/m1.sqlite
+          python3 - <<'PY'
+          import pathlib, sqlite3
+          want = max(int(p.name[:4]) for p in pathlib.Path('db/migrations').glob('[0-9]*.sql'))
+          con = sqlite3.connect('/tmp/m1.sqlite')
+          v = con.execute('PRAGMA user_version').fetchone()[0]
+          assert v == want, (v, want)    # последняя миграция, а не число, вписанное руками
+          PY
+      - name: Contract consistency (+selftest)
+        run: |
+          node scripts/check_consistency.mjs
+          node scripts/check_consistency.mjs --selftest
+  cp:
+    # Этап 1: Control Plane (FastAPI) — ruff + pytest, включая conformance роутов к openapi.yaml
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: cp } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: замок зависимостей совпадает с pyproject (uv.lock) и экспортом с хэшами (requirements.lock)
+        run: |
+          pip install -q uv
+          uv lock --check
+          uv export --frozen --format requirements-txt --no-dev --no-emit-project --no-header -q | diff - requirements.lock
+      - run: pip install --require-hashes -r requirements.lock && pip install -e '.[dev]'
+      - run: ruff check .
+      - run: pytest -q
+  agent:
+    # Этап 1: агент (Go) — vet, тесты, сборка linux/arm64 (NF-2), сквозной join → run → online с CP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: agent/go.mod, cache-dependency-path: agent/go.sum }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: vet + test
+        working-directory: agent
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race ./...
+      - name: build linux/arm64
+        working-directory: agent
+        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o dist/dgx-agent-linux-arm64 ./cmd/dgx-agent
+      - name: proto stubs up to date
+        run: |
+          python -m venv cp/.venv && cp/.venv/bin/pip install -q -e 'cp[dev]'
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.5
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+          PATH=$PATH:$(go env GOPATH)/bin scripts/gen_proto.sh
+          git diff --exit-code -- cp/dgx_cp/pb agent/proto
+      - name: e2e stage 1
+        run: scripts/e2e_stage1.sh
+      - name: install.sh — установка, обрыв, обновление, удаление
+        run: python scripts/tests/test_install.py
+  ui:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: ui } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: npm ci
+      - run: npm run build

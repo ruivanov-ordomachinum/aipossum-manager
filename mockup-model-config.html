@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DGX Spark — Настройка модели</title>
+<style>
+  :root{--bg:#0b0f14;--panel:#121821;--panel2:#17202c;--line:#232e3d;--txt:#e6edf3;--dim:#8b98a9;
+    --gpu:#3fb950;--vllm:#58a6ff;--gguf:#d2a8ff;--warn:#f0b429;--bad:#ff5c5c;--ok:#7ee787}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--txt);font-size:14px}
+  header{display:flex;align-items:center;gap:16px;padding:14px 22px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header .logo{font-weight:700;font-size:17px}header .logo span{color:var(--gpu)}
+  header .spacer{flex:1}
+  .back{color:var(--dim);text-decoration:none;font-size:13px}
+  .wrap{padding:20px 22px;max-width:1320px;margin:0 auto}
+  .crumbs{color:var(--dim);font-size:12px;margin-bottom:14px}.crumbs b{color:var(--txt)}
+  .tabs{display:flex;gap:6px;margin:6px 0 18px;flex-wrap:wrap}
+  .tabs button{background:var(--panel);border:1px solid var(--line);color:var(--dim);padding:7px 16px;border-radius:8px;cursor:pointer;font-size:13px}
+  .tabs button.on{background:var(--vllm);color:#04121a;border-color:var(--vllm);font-weight:700}
+  .layout{display:grid;grid-template-columns:1fr 360px;gap:16px;align-items:start}
+  @media(max-width:1000px){.layout{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:16px;overflow:hidden}
+  .card .hd{padding:12px 16px;border-bottom:1px solid var(--line);font-weight:600;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+  .card .bd{padding:16px}
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:12px;color:var(--dim);margin-bottom:6px}
+  .field .req{color:var(--bad)}
+  input,select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:9px 11px;border-radius:7px;font-size:13px;font-family:inherit}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--vllm)}
+  textarea{min-height:72px;resize:vertical;font-family:'Consolas',monospace}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .hint{font-size:11px;color:var(--dim);margin-top:5px}
+  .pill{padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;display:inline-block}
+  .pill.v{background:rgba(88,166,255,.15);color:var(--vllm)}
+  .pill.g{background:rgba(210,168,255,.15);color:var(--gguf)}
+  .pill.ok{background:rgba(63,185,80,.15);color:var(--gpu)}
+  .pill.warn{background:rgba(240,180,41,.15);color:var(--warn)}
+  .pill.bad{background:rgba(255,92,92,.15);color:var(--bad)}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{background:var(--panel2);border:none;color:var(--dim);padding:8px 14px;cursor:pointer;font-size:13px}
+  .seg button.on{background:var(--vllm);color:#04121a;font-weight:700}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim)}
+  .switch{width:40px;height:22px;border-radius:12px;background:var(--line);position:relative;cursor:pointer}
+  .switch::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--dim)}
+  .switch.on{background:var(--vllm)}.switch.on::after{left:20px;background:#fff}
+  input[type=range]{padding:0;background:transparent;border:none;height:24px}
+  .kv-line{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:4px}
+  .bar{height:8px;background:#1f2937;border-radius:4px;overflow:hidden}
+  .bar>i{display:block;height:100%}
+  .nodesel{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .nodechip{border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:8px}
+  .nodechip.sel{border-color:var(--gpu);background:rgba(63,185,80,.1)}
+  .nodechip .free{color:var(--dim)}
+  pre{background:#070b10;border:1px solid var(--line);border-radius:8px;padding:14px;font-family:'Consolas',monospace;font-size:12px;color:#a7f0c0;white-space:pre-wrap;word-break:break-all;line-height:1.5;max-height:340px;overflow:auto}
+  .actions{display:flex;gap:10px;margin-top:6px}
+  .btn{padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;border:1px solid transparent}
+  .btn.primary{background:var(--gpu);color:#04120a}
+  .btn.sec{background:var(--panel2);border-color:var(--line);color:var(--txt)}
+  .btn.danger{background:transparent;border-color:var(--bad);color:var(--bad)}
+  .fit-good{color:var(--gpu)}.fit-warn{color:var(--warn)}
+  .checklist li{list-style:none;padding:5px 0;font-size:12px;display:flex;gap:8px;align-items:center}
+  .checklist{padding:0;margin:0}
+  .ck{width:14px;height:14px;border-radius:4px;display:inline-block}
+  .ck.ok{background:var(--gpu)}.ck.warn{background:var(--warn)}.ck.bad{background:var(--bad)}
+  footer{color:var(--dim);text-align:center;font-size:11px;padding:20px}
+  .badge-status{padding:3px 10px;border-radius:10px;font-size:12px;font-weight:600}
+  .badge-status.serving{background:rgba(63,185,80,.15);color:var(--gpu)}
+</style></head>
+<body>
+<header>
+  <div class="logo">DGX <span>Spark</span> Control Plane</div>
+  <div class="spacer"></div>
+  <a class="back" href="#">← Модели</a>
+</header>
+<div class="wrap">
+  <div class="crumbs">Модели / <b>qwen2.5-7b-instruct</b> · редактирование</div>
+  <div class="tabs">
+    <button class="on">Конфигурация</button>
+    <button>Весы</button>
+    <button>Окружение</button>
+    <button>Метрики</button>
+  </div>
+
+  <div class="layout">
+    <div>
+      <div class="card">
+        <div class="hd">Общие параметры</div>
+        <div class="bd">
+          <div class="field"><label>Имя модели <span class="req">*</span></label><input value="qwen2.5-7b-instruct"></div>
+          <div class="row">
+            <div class="field"><label>Движок <span class="req">*</span></label>
+              <div class="seg"><button class="on">vLLM</button><button>llama.cpp</button></div></div>
+            <div class="field"><label>Тип нагрузки</label>
+              <select><option>chat-completions</option><option>completions</option><option>embeddings</option></select></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>Версия движка <span class="req">*</span></label>
+              <select><option>vllm 0.6.4.post1 <span class="pill ok">compatible</span></option><option>vllm 0.6.3</option><option>vllm nightly</option></select></div>
+            <div class="field"><label>Окружение (auto-resolve)</label>
+              <input value="env:vllm_0.6.4_post1" readonly></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="hd">Весы модели</div>
+        <div class="bd">
+          <div class="field"><label>Источник</label>
+            <div class="seg"><button class="on">Hugging Face</button><button>Локально</button><button>URL</button></div>
+            <div class="hint">Токен HF хранится как encrypted secret. Публичные модели — аноимно.</div></div>
+          <div class="row">
+            <div class="field"><label>repo_id <span class="req">*</span></label><input value="Qwen/Qwen2.5-7B-Instruct"></div>
+            <div class="field"><label>filename <span class="req">*</span></label><input value="qwen2.5-7b-instruct-bf16.gguf"></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>revision</label><input value="main"></div>
+            <div class="field"><label>Токен HF</label>
+              <select><option>wtf_prod_01 · hf_token_ref</option><option>— аноимно —</option></select></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>sha256 (верификация)</label><input placeholder="auto-fetch из Hub..." value="9f1c...a4e2"></div>
+            <div class="field"><label>Размер</label><input value="14.7 GB" readonly></div>
+          </div>
+          <div class="toggle"><div class="switch"></div> Частичная загрузка (partial download)</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="hd">Параметры запуска</div>
+        <div class="bd">
+          <div class="row">
+            <div class="field"><label>context_length</label><input type="number" value="32768"></div>
+            <div class="field"><label>tensor_parallel_size</label><input type="number" value="1"></div>
+          </div>
+          <div class="field"><label>gpu_memory_usage_pct: <b style="color:var(--vllm)">0.88</b></label><input type="range" min="50" max="95" value="88"></div>
+          <div class="row">
+            <div class="field"><label>rope_scale</label><input type="number" step="0.05" value="1.0"></div>
+            <div class="field"><label>chat_template</label><select><option>qwen</option><option>chatml</option><option>auto</option></select></div>
+          </div>
+          <div class="field"><label>chat_template (custom)<span class="hint">Jinja-шаблон, если выбрано 'custom'</span></label><textarea>#&lt;|begin_of_turn|&gt;user\n{{ messages[0].content }}&lt;|end_of_turn|&gt;
+#&lt;|begin_of_turn|&gt;assistant\n{% ... %}&lt;|end_of_turn|&gt;</textarea></div>
+          <div class="row">
+            <div class="field"><label>num_concurrent</label><input type="number" value="8"></div>
+            <div class="field"><label>Порт сервинга</label><div class="toggle" style="margin-bottom:6px"><div class="switch on"></div> авто-назначение</div><input value="" placeholder="8000" disabled></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="hd">Размещение (placement)</div>
+        <div class="bd">
+          <div class="seg"><button class="on">single_node</button><button>multi_node (NCCL)</button></div>
+          <div class="hint">per-node placement по умолчанию. multi_node доступен при размере модели > ёмкости узла.</div>
+          <div class="nodesel">
+            <div class="nodechip sel">node-01 <span class="free">free 32 ГБ</span></div>
+            <div class="nodechip">node-02 <span class="free">free 28 ГБ</span></div>
+            <div class="nodechip">node-03 <span class="free">free 22 ГБ</span></div>
+            <div class="nodechip">node-04 <span class="free">free 31 ГБ</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary">Сохранить и запустить</button>
+        <button class="btn sec">Сохранить черновик</button>
+        <button class="btn sec">Применить patch</button>
+        <button class="btn danger">Удалить</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="hd">Статус модели <span class="badge-status serving">serving</span></div>
+        <div class="bd">
+          <ul class="checklist">
+            <li><span class="ck ok"></span> Веса загружены · sha256 OK · 14.7 GB кэширован</li>
+            <li><span class="ck ok"></span> Окружение готово · vllm 0.6.4.post1 (ARM64)</li>
+            <li><span class="ck ok"></span> CUDA/torch compat проверено · ARM64 wheels OK</li>
+            <li><span class="ck ok"></span> Сервинг активен · endpoint зарегистрирован</li>
+            <li><span class="ck ok"></span> Опубликован в LiteLLM Gateway</li>
+            <li><span class="ck warn"></span> KV-cache 81% → рекомендуется масштабирование</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="hd">Фит ресурсов (unified pool 128 ГБ)</div>
+        <div class="bd">
+          <div class="kv-line"><span>Модель (весы + KV)</span><span style="color:var(--warn)">~103 ГБ</span></div>
+          <div class="bar" style="height:10px;margin-bottom:8px"><i style="width:80%;background:var(--warn)"></i></div>
+          <div class="kv-line"><span>Free headroom (≥10%)</span><span style="color:var(--gpu)">25 ГБ</span></div>
+          <div class="bar"><i style="width:20%;background:var(--gpu)"></i></div>
+          <div class="hint" style="margin-top:10px">Модель помещается. При gpu_memory_usage_pct=0.88 KV-буфер ~48 ГБ — остаётся запас под систему.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="hd">Предпросмотр payload (POST /api/v1/models)</div>
+        <div class="bd"><pre>{
+  "name": "qwen2.5-7b-instruct",
+  "engine": "vllm",
+  "engine_version": "0.6.4.post1",
+  "environment_id": "env:vllm_0.6.4_post1",
+  "weights": {
+    "source_hf": {"repo_id":"Qwen/Qwen2.5-7B-Instruct",
+      "filename":"qwen2.5-7b-instruct-bf16.gguf","hf_token_ref":"wtf_prod_01"}
+  },
+  "params": {"context_length":32768,"tensor_parallel_size":1,
+    "gpu_memory_percent":88,"chat_template":"qwen"},
+  "serving": {"num_concurrent":8},
+  "placement": {"mode":"single_node","node_ids":["node-01"]}
+}</pre></div>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>DGX Spark Control Plane · mockup — настройка модели · данные демонстрационные</footer>
+<script>(function(){
+  var segs=document.querySelectorAll('.seg');
+  segs.forEach(function(seg){var btns=seg.querySelectorAll('button');btns.forEach(function(b,i){b.addEventListener('click',function(){Array.prototype.forEach.call(btns,function(x){x.classList.remove('on')});this.classList.add('on');})})});
+  var chips=document.querySelectorAll('.nodechip');
+  chips.forEach(function(c){c.addEventListener('click',function(){if(chips.length>1){chips.forEach(function(x){x.classList.remove('sel')});this.classList.add('sel')}})});
+})();</script>
+</body></html>

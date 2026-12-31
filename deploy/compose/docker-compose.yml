@@ -1,0 +1,61 @@
+# Dev/prod-окружение CP v0.3 (ADR-001 §3, §4, §9). Метрики — Prometheus (Timescale удалён),
+# CA — внутри CP (SPIRE удалён), Keycloak — только профиль oidc-dev (внешний Keycloak — prod).
+# Наружу публикуются только 80/8443 (nginx), 18443 (gRPC агентов) и 4000 (LiteLLM для клиентов прототипа).
+services:
+  litellm-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD:?set in .env}
+    volumes: [litellm-db:/var/lib/postgresql/data]
+    # без ports: только контейнерная сеть
+
+  litellm:
+    image: ghcr.io/berriai/litellm:${LITELLM_PIN:?pin LiteLLM version in .env}
+    environment:
+      DATABASE_URL: postgres://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
+    depends_on: [litellm-db]
+    ports: ["4000:4000"]          # совместимость с клиентами прототипа (Flowboard), ADR-001 §9; только с ключами Gateway
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d", "--web.enable-lifecycle"]
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+      - cp-rules:/etc/prometheus/generated:ro   # правила, сгенерированные CP из alert_rule
+    # internal :9090
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    volumes: ["./alertmanager:/etc/alertmanager:ro"]
+    # internal :9093, webhook → cp
+
+  nginx:
+    image: nginx:1.27
+    volumes:
+      - ./nginx/dgx.conf:/etc/nginx/conf.d/dgx.conf:ro
+      - ./tls:/etc/nginx/tls:ro                 # dev: сертификат от CA CP (`dgx-cp issue-tls`)
+    ports: ["8443:8443", "80:80"]
+
+  # cp — Этап 1: FastAPI :8080 (за nginx), gRPC агентов :18443 (mTLS, CA в CP), /metrics :9091,
+  #       тома: /var/lib/dgx (SQLite реестр, PKI), cp-rules (правила Prometheus).
+  #       ports: ["18443:18443"]
+  # ui  — Этап 1: статика SPA :8080 (за nginx).
+  # агент запускается вне compose (systemd) на каждом узле; serving-контейнеры — 18000–18999.
+
+  keycloak:                                     # только для локальной проверки OIDC
+    profiles: ["oidc-dev"]
+    image: quay.io/keycloak/keycloak:24.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: dev-file
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+    ports: ["127.0.0.1:8080:8080"]
+
+volumes:
+  litellm-db:
+  prometheus-data:
+  cp-rules:

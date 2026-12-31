@@ -1,0 +1,35 @@
+# Секреты и локальное состояние — никогда в VCS
+.env
+*.env
+!*.env.example
+*.pem
+*.key
+*.p12
+db/*.sqlite
+db/*.sqlite3
+deploy/compose/secrets/
+
+# Артефакты сборки/зависимости
+node_modules/
+tools/node_modules/
+ui/node_modules/
+agent/dist/
+cp/dist/
+dist/
+build/
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# Инструментальные кэши
+.buf/
+.cache/
+tmp/
+*.log
+.DS_Store
+*.tsbuildinfo
+
+# Локальное: worktree Claude Code и архив для выкладки на Spark
+.claude/worktrees/
+stage.tar

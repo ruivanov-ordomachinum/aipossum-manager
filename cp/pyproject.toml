@@ -1,0 +1,56 @@
+[project]
+name = "dgx-cp"
+version = "0.4.0"
+description = "DGX Spark Manager — Control Plane (FastAPI). Контракт: ../openapi.yaml v0.3"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.165,<0.166",
+  "uvicorn>=0.32,<0.55",
+  "pydantic==2.*",
+  "argon2-cffi>=23,<26",
+  "pyjwt==2.*",
+  "cryptography>=49,<51",
+  "grpcio>=1.85.1,<2",
+  "protobuf>=7.35.1,<8",
+  # fastapi 0.165 зовёт _logs.get_logger(name, version, url, schema_url=…) — в opentelemetry-api 1.46 сигнатура другая:
+  # каждый запрос 500 (свежий пакет 2026-12-04)
+  "opentelemetry-api>=1.44,<1.46",
+  # прокси ComfyUI: WebSocket к движку (клиент) и в uvicorn (сервер)
+  "websockets>=17.4,<18",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "httpx>=0.27,<0.29", "pyyaml==6.*", "ruff", "grpcio-tools==1.85.1"]
+
+[project.scripts]
+dgx-cp = "dgx_cp.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["dgx_cp*"]
+
+[tool.ruff]
+line-length = 130
+extend-exclude = ["dgx_cp/pb"]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101"]          # assert в тестах
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["dgx_cp.auth.require", "fastapi.Depends", "fastapi.Query"]
+
+[tool.ruff.lint.per-file-ignores]
+"dgx_cp/pb/*" = ["ALL"]
+"tests/*" = ["S105", "S106"]
+# тексты заданий и проверки — длинными строками; random — воспроизводимые документы, не секреты
+"dgx_cp/bench/*.py" = ["E501", "S311"]
+"tests/test_bench.py" = ["E501"]
+"tests/bench_refs/*.py" = ["E501", "A002"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

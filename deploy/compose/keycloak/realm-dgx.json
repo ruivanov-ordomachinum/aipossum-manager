@@ -1,0 +1,49 @@
+{
+  "realm": "dgx",
+  "enabled": true,
+  "protocol": "openid-connect",
+  "sslRequired": "external",
+  "accessTokensLifespan": 900,
+  "roles": {
+    "realm": [
+      {"name": "dgx.viewer", "description": "read-only (B7)"},
+      {"name": "dgx.operator", "description": "models start/stop/restart, publish, alerts ack"},
+      {"name": "dgx.admin", "description": "nodes, engines, keys/routes, alerts rules, node command"}
+    ]
+  },
+  "clientScopes": [
+    {"name": "dgx.viewer", "protocol": "openid-connect",
+     "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"}},
+    {"name": "dgx.operator", "protocol": "openid-connect",
+     "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"}},
+    {"name": "dgx.admin", "protocol": "openid-connect",
+     "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"}}
+  ],
+  "clients": [
+    {
+      "clientId": "dgx-ui",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://localhost:8443/*", "http://localhost:5173/*"],
+      "webUrls": ["https://localhost:8443", "http://localhost:5173"],
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "defaultClientScopes": ["openid", "profile", "dgx.viewer"],
+      "optionalClientScopes": ["dgx.operator", "dgx.admin"]
+    },
+    {
+      "clientId": "dgx-cp",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${CP_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": ["openid", "dgx.viewer"],
+      "optionalClientScopes": ["dgx.operator", "dgx.admin"]
+    }
+  ]
+}

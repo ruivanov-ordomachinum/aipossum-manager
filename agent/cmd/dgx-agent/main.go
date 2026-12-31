@@ -1,0 +1,103 @@
+// dgx-agent — агент узла DGX Spark Manager (ADR-001).
+//
+//	dgx-agent join --cp https://<cp>:8443 --code <pairing_code> [--cacert nginx.pem | --insecure-bootstrap]
+//	dgx-agent run
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/dgx-kit/agent/internal/channel"
+	"github.com/dgx-kit/agent/internal/netcfg"
+	"github.com/dgx-kit/agent/internal/pair"
+	"github.com/dgx-kit/agent/internal/runtime"
+	"github.com/dgx-kit/agent/internal/state"
+	"github.com/dgx-kit/agent/internal/telemetry"
+)
+
+var version = "0.1.0-dev" // -ldflags "-X main.version=..."
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: dgx-agent {join|run|version} [flags]")
+	os.Exit(2)
+}
+
+// ExitRejected — код выхода, когда CP отклонил узел (systemd не перезапускает: RestartPreventExitStatus=3).
+const ExitRejected = 3
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	dir := fs.String("state-dir", "/etc/dgx/agent", "каталог ключа, leaf и CA (0700)")
+	switch os.Args[1] {
+	case "join":
+		cp := fs.String("cp", "", "URL CP, https://<cp>:8443")
+		code := fs.String("code", "", "pairing_code из UI (TTL 15 мин, одноразовый)")
+		grpcAddr := fs.String("grpc", "", "адрес gRPC CP (по умолчанию <host>:18443)")
+		cacert := fs.String("cacert", "", "сертификат HTTPS CP для первого контакта")
+		insecure := fs.Bool("insecure-bootstrap", false, "не проверять HTTPS CP при join (только стенд)")
+		force := fs.Bool("force", false, "перезаписать существующую идентичность узла")
+		_ = fs.Parse(os.Args[2:])
+		if *cp == "" || *code == "" {
+			fs.Usage()
+			os.Exit(2)
+		}
+		st := state.Store{Dir: *dir}
+		if st.Exists() && !*force {
+			log.Error("узел уже сопряжён; повторный join — с --force", "state_dir", *dir)
+			os.Exit(1)
+		}
+		cfg, err := pair.Join(ctx, pair.Options{CPURL: *cp, GRPCAddr: *grpcAddr, Code: *code, CACertFile: *cacert,
+			InsecureBootstrap: *insecure, Store: st})
+		if err != nil {
+			log.Error("join не удался", "err", err)
+			os.Exit(1)
+		}
+		log.Info("узел сопряжён", "node_id", cfg.NodeID, "cp_grpc", cfg.CPGRPC)
+	case "run":
+		_ = fs.Parse(os.Args[2:])
+		st := state.Store{Dir: *dir}
+		cfg, err := st.LoadConfig()
+		if err != nil {
+			log.Error("нет конфигурации узла (выполните dgx-agent join)", "err", err)
+			os.Exit(1)
+		}
+		runtime.Scope = os.Getenv("DGX_AGENT_SCOPE")
+		if b := os.Getenv("DGX_AGENT_BIND"); b != "" {
+			runtime.BindHost = b // второй узел: движки слушают адрес, по которому CP видит агента
+		}
+		rt := runtime.New()
+		rt.ImageBase = cfg.CPAPI // образы source=build, которых нет на узле, — копией с CP
+		if ca, err := st.LoadCA(); err == nil {
+			rt.ImageCA = ca
+		}
+		tel := telemetry.Default(os.ReadFile)
+		tel.ManagedBytes = rt.ManagedBytes
+		a := &channel.Agent{Store: st, Config: cfg, Version: version, Telemetry: tel, Runtime: rt, Log: log,
+			Net: netcfg.New(netcfg.TmpDirIn(*dir), cfg.CPGRPC)}
+		if err := a.Run(ctx); err != nil {
+			log.Error("агент остановлен", "err", err)
+			if errors.Is(err, channel.ErrRejected) {
+				os.Exit(ExitRejected) // юнит: RestartPreventExitStatus — отозванный узел не долбит CP рестартами
+			}
+			os.Exit(1)
+		}
+	case "version":
+		fmt.Println(version)
+	default:
+		usage()
+	}
+}

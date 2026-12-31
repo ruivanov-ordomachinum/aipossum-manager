@@ -1,0 +1,2224 @@
+openapi: 3.1.0
+info:
+  title: DGX Spark Manager API
+  version: 0.4.0
+  description: >-
+    Control Plane REST (канон контракта; ADR-000 + ADR-001 v0.3).
+    Метрики и история — Prometheus (ADR-001 §3), wire-протокол — proto/agent.proto (B10),
+    pairing — ADR-000 B3, CA в CP (ADR-001 §8). Аутентификация — локальные пользователи
+    (session-cookie/JWT) и опциональный Keycloak OIDC (ADR-001 §4). Единицы: время epoch ms, память байты.
+    Gateway base URL: https://cp:8443/gateway/v1 и http://cp:4000 для клиентов прототипа (ADR-001 §9).
+  license: {name: "Proprietary (internal, owner decision pending)"}
+servers:
+  - url: https://cp:8443/api/v1
+    description: Control Plane (матрица портов ADR-000 B14)
+tags:
+  - {name: system, description: health/ready}
+  - {name: auth, description: "вход: локальный и Keycloak OIDC (ADR-001 §4)"}
+  - {name: users, description: локальные пользователи и роли (admin)}
+  - {name: access-keys, description: "ключи агентов к сервисам за CP (ComfyUI)"}
+  - {name: weights, description: библиотека весов на узлах}
+  - {name: bench, description: "бенчмарк запущенных моделей — скорость и качество, история, регрессии"}
+  - {name: cluster, description: агрегаты и история кластера (B15)}
+  - {name: nodes, description: "узлы, pairing (B3), телеметрия, команды"}
+  - {name: engines, description: движки и изоляция окружений (B16)}
+  - {name: models, description: "модели, запуск, fit, журнал"}
+  - {name: ops, description: асинхронные операции (B13)}
+  - {name: gateway, description: LiteLLM models/routes/keys (B4)}
+  - {name: hf, description: HF-токены (B4)}
+  - {name: alerts, description: правила/пороги и события (B15)}
+  - {name: streams, description: WS/SSE (B9)}
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: "Опциональный внешний Keycloak (realm dgx), Code+PKCE; URL берутся из settings.oidc_issuer (ADR-001 §4)"
+      flows:
+        authorizationCode:
+          authorizationUrl: https://cp:8443/auth/realms/dgx/protocol/openid-connect/auth
+          tokenUrl: https://cp:8443/auth/realms/dgx/protocol/openid-connect/token
+          scopes:
+            dgx.viewer: read-only
+            dgx.operator: старт/стоп/рестарт/релоад моделей, publish, alert ack
+            dgx.admin: узлы, движки, ключи/роуты, hf-токены, alert rules, команды
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT, description: "JWT CP (локальный вход, TTL 900 с) или OIDC JWT Keycloak (JWKS)"}
+    cookieAuth: {type: apiKey, in: cookie, name: dgx_session, description: HttpOnly session-cookie UI (локальный вход или OIDC)}
+  parameters:
+    NodeId: {name: node_id, in: query, required: false, schema: {type: string}}
+    ModelId: {name: model_id, in: query, required: false, schema: {type: string}}
+    From: {name: from, in: query, required: true, description: epoch ms, schema: {type: integer, format: int64}}
+    To: {name: to, in: query, required: false, description: "epoch ms, default=now", schema: {type: integer, format: int64}}
+    Step: {name: step_seconds, in: query, required: false, schema: {type: integer, default: 60, minimum: 10}}
+    Limit: {name: limit, in: query, required: false, schema: {type: integer, default: 50, maximum: 500}}
+  responses:
+    BadRequest:
+      description: bad_request — невалидные параметры/тело
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: unauthorized — нет/просрочен токен
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: forbidden — роль/scope не позволяет (B7)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: not_found — объект не найден
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: conflict — состояние объекта запрещает операцию (статус-машина B1)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unprocessable:
+      description: unprocessable — валидация модели/конфигурации (fit, weights)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    RateLimited:
+      description: rate_limited (NF-6 bulkhead)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Internal:
+      description: internal
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: unavailable — CP/зависимость недоступна
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [bad_request, unauthorized, forbidden, not_found, conflict,
+                     unprocessable, rate_limited, internal, unavailable]
+            message: {type: string}
+            details: {type: object, additionalProperties: true}
+    Node:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        address: {type: string}
+        status: {type: string, enum: [online, degraded, offline]}
+        last_seen_ms: {type: integer, format: int64}
+        paired_at_ms: {type: integer, format: int64}
+        agent_version: {type: string}
+        gpu_capability: {type: string, description: "напр. 12.1 (GB10)"}
+        driver_version: {type: string}
+        mem_total_bytes: {type: integer, description: измеренная память узла (ADR-001 §6)}
+        is_cp: {type: boolean, description: на узле работает CP (ADR-001 §5)}
+        tags: {type: array, items: {type: string}}
+        telemetry: {$ref: '#/components/schemas/NodeTelemetry', description: "последняя телеметрия агента (нет — узел offline или агент ещё не прислал)"}
+    PairingTicket:
+      type: object
+      required: [node_id, pairing_code, expires_ms]
+      properties:
+        node_id: {type: string}
+        pairing_code: {type: string, description: "24 символа, TTL 900 с, одноразовый"}
+        expires_ms: {type: integer, format: int64}
+    PairRequest:
+      type: object
+      required: [pairing_code, public_key_pem]
+      properties:
+        pairing_code: {type: string}
+        public_key_pem: {type: string}
+        hostname: {type: string}
+    PairResponse:
+      type: object
+      required: [node_id, cert_pem, ca_pem, expires_ms]
+      properties:
+        node_id: {type: string}
+        cert_pem: {type: string, description: "leaf (SAN spiffe://dgx.local/node/{id}), TTL 3600 с, CA в CP"}
+        ca_pem: {type: string}
+        expires_ms: {type: integer, format: int64}
+        rotate_at_ms: {type: integer, description: Renew at 80% TTL = 2880 с}
+    NodeTelemetry:
+      type: object
+      required: [ts_ms]
+      properties:
+        ts_ms: {type: integer, format: int64, description: epoch ms}
+        gpu_utilization_percent: {type: number, minimum: 0, maximum: 100}
+        gpu_memory_used: {type: integer, description: байты}
+        gpu_memory_total: {type: integer}
+        gpu_temperature: {type: number, description: °C}
+        soc_temperature: {type: number}
+        memory_used: {type: integer}
+        memory_total: {type: integer}
+        swap_used: {type: integer}
+        env_overhead_pct: {type: number, description: "память контейнеров сверх бюджетов моделей, % mem_total (ADR-001 §2)"}
+        mem_used_unmanaged: {type: integer, description: память процессов вне управления CP, байты (ADR-001 §6)}
+        disk_used: {type: integer}
+        disk_total: {type: integer}
+        nvme_temperature: {type: number}
+        power_usage: {type: number, description: W}
+        power_limit: {type: number}
+        cpu_utilization_percent: {type: number, description: "загрузка CPU, % всех ядер"}
+        load1: {type: number, description: load average за 1 мин}
+        power_brake_cause: {type: string}
+        power_brake_reason: {type: string}
+        gpu_free: {type: integer, description: байт свободно}
+        gpus:
+          type: array
+          items:
+            type: object
+            properties:
+              index: {type: integer}
+              uuid: {type: string}
+              name: {type: string}
+              mem_free: {type: integer}
+              mem_total: {type: integer}
+              temp_c: {type: number}
+    NodeTelemetryBucket:
+      type: object
+      required: [ts_ms]
+      properties:
+        ts_ms: {type: integer, format: int64}
+        gpu_utilization_percent: {type: number}
+        gpu_memory_used: {type: integer}
+        memory_used: {type: integer}
+        soc_temperature: {type: number}
+        power_usage: {type: number}
+        cpu_utilization_percent: {type: number}
+        load1: {type: number}
+        gpu_temperature: {type: number}
+        memory_total: {type: integer}
+        disk_used: {type: integer}
+        disk_total: {type: integer}
+    ModelMetricsBucket:
+      type: object
+      required: [ts_ms]
+      description: точка истории dgx_model_* (нет запросов за окно — поле отсутствует)
+      properties:
+        ts_ms: {type: integer, format: int64}
+        ttft_p50_ms: {type: number}
+        ttft_p95_ms: {type: number}
+        itl_ms: {type: number}
+        tpot_p50_ms: {type: number}
+        tpot_p95_ms: {type: number}
+        tokens_per_sec: {type: number}
+        prompt_tokens_per_sec: {type: number}
+        kv_cache_usage: {type: number}
+        cache_hit_rate: {type: number}
+        queue_depth: {type: integer}
+        active_requests: {type: integer}
+    Engine:
+      type: object
+      required: [engine, versions]
+      properties:
+        engine: {type: string, enum: [llama.cpp, vllm, comfyui]}
+        versions: {type: array, items: {$ref: '#/components/schemas/EngineVersion'}}
+    EngineVersion:
+      type: object
+      required: [engine, version, channel, status]
+      properties:
+        engine: {type: string, enum: [llama.cpp, vllm, comfyui]}
+        version: {type: string}
+        env_id: {type: string, description: "ключ env = engine:version (ADR-000 §2)"}
+        image: {type: string, description: OCI-образ (ADR-001 §2)}
+        image_digest: {type: string, description: sha256 digest образа}
+        source: {type: string, enum: [pull, build]}
+        build_ref: {type: string, description: Dockerfile + sha коммита (source=build)}
+        gpu_capability: {type: string, description: "мин. compute capability, напр. 12.1"}
+        refcount: {type: integer, minimum: 0}
+        channel: {type: string, enum: [stable, beta, nightly, dev]}
+        status: {type: string, enum: [created, installing, ready, error, installed, removing, failed]}
+        cuda_compat: {type: string}
+        torch_min: {type: string}
+        size_bytes: {type: integer}
+        nodes: {type: array, items: {type: string}, description: узлы где установлен}
+        failed: {type: array, items: {type: object, properties: {node_id: {type: string}, error: {type: string}}}, description: узлы, где установка упала, с ошибкой последней попытки}
+        installing:
+          type: array
+          description: "идущие установки по узлам: процент и сообщение агента (pull по слоям, копирование образа с CP, verify)"
+          items:
+            type: object
+            properties:
+              operation_id: {type: string}
+              node_id: {type: string}
+              status: {type: string, enum: [queued, running]}
+              progress_pct: {type: integer}
+              message: {type: string}
+              progress_ms: {type: integer, format: int64, description: время последнего отчёта агента}
+              started_at_ms: {type: integer, format: int64}
+    EnvInstallRequest:
+      type: object
+      required: [node_ids]
+      properties:
+        node_ids: {type: array, items: {type: string}, minItems: 1}
+        channel: {type: string, enum: [stable, beta, nightly, dev]}
+        image: {type: string, description: ref для pull или тег результата build}
+        source: {type: string, enum: [pull, build], default: pull}
+        build_ref: {type: string}
+        expected_digest: {type: string}
+        force: {type: boolean, default: false}
+    Operation:
+      type: object
+      required: [id, kind, status]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [start, stop, restart, reload, batch, env_install, env_remove, drain, publish, rotate]}
+        status: {type: string, enum: [queued, running, succeeded, failed, cancelled]}
+        payload: {type: object, additionalProperties: true}
+        result: {type: object, additionalProperties: true}
+        error: {type: string}
+        created_at_ms: {type: integer, format: int64}
+        started_at_ms: {type: integer, format: int64}
+        finished_at_ms: {type: integer, format: int64}
+    ModelStatusEvent:
+      type: object
+      required: [ts_ms, model_id, from_status, to_status, reason]
+      properties:
+        ts_ms: {type: integer, format: int64}
+        model_id: {type: string}
+        from_status: {type: string, enum: [draft, validated, queued, needs_relocation, loading, serving, idle, stopped, error]}
+        to_status: {type: string, enum: [draft, validated, queued, needs_relocation, loading, serving, idle, stopped, error]}
+        reason: {type: string}
+    ModelMetrics:
+      type: object
+      required: [model_id, ts_ms, status]
+      properties:
+        model_id: {type: string}
+        ts_ms: {type: integer, format: int64}
+        status: {type: string, enum: [draft, validated, queued, needs_relocation, loading, serving, idle, stopped, error]}
+        queue_depth: {type: integer}
+        active_requests: {type: integer}
+        tokens_per_sec: {type: number}
+        cache_hit_rate: {type: number, description: порог 0.5 (B17)}
+        ttft_p95_ms: {type: number, description: порог 300 (B17)}
+        itl_ms: {type: number}
+        requests_total: {type: integer}
+        errors_total: {type: integer}
+        uptime_ms: {type: integer}
+        mem_used: {type: integer}
+        mem_total: {type: integer}
+    BenchRun:
+      type: object
+      required: [id, model_id, status, tests]
+      properties:
+        id: {type: string}
+        model_id: {type: string}
+        model_name: {type: string}
+        status: {type: string, enum: [running, done, failed, cancelled]}
+        tests: {type: array, items: {type: string}}
+        conc: {type: integer}
+        created_by: {type: string}
+        started_at_ms: {type: integer}
+        finished_at_ms: {type: integer}
+        error: {type: string}
+        context: {type: object, additionalProperties: true, description: "образ, движок, квантизация, kv-cache, контекст, спекулятивное декодирование, сэмплинг"}
+        metrics: {type: object, additionalProperties: {type: number}}
+        result: {type: object, additionalProperties: true, nullable: true}
+        log: {type: string}
+    WeightsEntry:
+      type: object
+      properties:
+        node_id: {type: string}
+        node_name: {type: string}
+        path: {type: string}
+        kind: {type: string, enum: [dir, gguf, hf, url, comfy]}
+        format: {type: string, enum: [safetensors, gguf, other]}
+        size_bytes: {type: integer}
+        complete: {type: boolean, description: hf/url — загрузка завершена}
+        mtime_ms: {type: integer}
+        repo: {type: string}
+        revision: {type: string}
+        used_by: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, role: {type: string, description: "веса|драфт|шаблон|монтирование"}}}}
+        category: {type: string, description: "comfy: папка ComfyUI (checkpoints, loras, vae…)"}
+        used_in: {type: array, items: {type: string}, description: "comfy: сохранённые workflows узла, где упоминается файл"}
+    Sampling:
+      type: [object, 'null']
+      description: параметры генерации по умолчанию → vLLM --override-generation-config / --default-chat-template-kwargs, llama-server --temp/--top-p/…; клиент, приславший параметр, побеждает
+      properties:
+        temperature: {type: number, minimum: 0, maximum: 2}
+        top_p: {type: number, exclusiveMinimum: 0, maximum: 1}
+        top_k: {type: integer, minimum: -1, maximum: 1000}
+        min_p: {type: number, minimum: 0, maximum: 1}
+        repetition_penalty: {type: number, exclusiveMinimum: 0, maximum: 2}
+        max_tokens: {type: integer, minimum: 1, maximum: 1000000}
+        reasoning: {type: string, enum: ['off', 'on', none, minimal, low, medium, high, xhigh, max]}
+    Speculative:
+      type: object
+      additionalProperties: true
+      description: "vLLM --speculative-config; для llama.cpp — method/draft/n_max/p_min, CP добавит -md, --spec-type, --spec-draft-n-max, --spec-draft-p-min, драфт — файл .gguf (local или hf.file). Вместо model (путь) можно задать draft — источник весов драфта (local или hf snapshot); CP подставит путь на узле в model, агент скачает hf в кэш, CP смонтирует ro. Вес драфта входит в бюджет памяти. mtp/ngram/suffix — без драфта."
+      properties:
+        method: {type: string, pattern: '^[a-z0-9_-]{1,32}$', description: "vLLM — mtp, eagle3, ngram… (без method vLLM определяет метод по config.json драфта: DFlash, DSpark); llama.cpp — тип --spec-type (draft-dflash, draft-dflash2, draft-dspark, draft-eagle3, draft-mtp, draft-simple, ngram-mod…)"}
+        num_speculative_tokens: {type: integer, minimum: 1, maximum: 32}
+        n_max: {type: integer, minimum: 1, maximum: 32, description: "llama.cpp: --spec-draft-n-max"}
+        p_min: {type: number, minimum: 0, maximum: 1, description: "llama.cpp: --spec-draft-p-min"}
+        model: {type: string, description: абсолютный путь к драфту (взаимоисключающе с draft)}
+        draft:
+          type: object
+          required: [source_kind]
+          properties:
+            source_kind: {type: string, enum: [local, hf]}
+            local_path: {type: string}
+            hf: {type: object, properties: {repo: {type: string}, revision: {type: string}, token_name: {type: string}, mode: {type: string, enum: [snapshot, file]}, file: {type: string, description: "llama.cpp: файл .gguf драфта"}}}
+            size_bytes: {type: integer, minimum: 0}
+            cache_path: {type: string, readOnly: true, description: путь на узле для hf}
+    Weights:
+      type: object
+      description: "дискриминированный union (ADR-001 §10, docs/manifests.md); required по source_kind — local→local_path, hf→hf.repo, url→url.url"
+      required: [source_kind]
+      properties:
+        source_kind: {type: string, enum: [local, hf, url]}
+        local_path: {type: string, description: путь на узле (local)}
+        hf:
+          type: object
+          properties:
+            repo: {type: string}
+            file: {type: string, description: обязателен при mode=file}
+            revision: {type: string}
+            token_name: {type: string, description: имя HF-токена из /hf/tokens; без него — анонимно}
+            mode: {type: string, enum: [file, snapshot], description: "snapshot — весь репозиторий (vLLM), file — один файл (GGUF)"}
+        url:
+          type: object
+          properties: {url: {type: string, format: uri}, sha256: {type: string}, expected_size_bytes: {type: integer}}
+        size_bytes: {type: integer}
+        sha256: {type: string}
+        cache_path: {type: string, readOnly: true, description: "hf/url: куда агент скачивает веса на узле (settings.weights_cache_dir)"}
+        downloaded_at_ms: {type: integer, format: int64, readOnly: true, description: веса скачаны и модель поднялась}
+    Mount:
+      type: object
+      required: [source, target]
+      properties:
+        source: {type: string, description: абсолютный путь на узле}
+        target: {type: string, description: абсолютный путь в контейнере}
+        read_only: {type: boolean, default: true}
+    Model:
+      type: object
+      required: [id, name, status, task, engine, weights]
+      properties:
+        id: {type: string, description: uuid}
+        name: {type: string, description: "slug [a-z0-9-]{1,64}, id в шлюзе (B4)"}
+        display_name: {type: string}
+        replica_of: {type: string, description: id основной модели, если это реплика}
+        replicas: {type: array, items: {type: string}, description: id реплик основной модели}
+        status: {type: string, enum: [draft, validated, queued, needs_relocation, loading, serving, idle, stopped, error]}
+        task: {type: string, enum: [chat_completions, completions, embeddings]}
+        engine: {type: string, description: engine:version env-key}
+        quant: {type: string}
+        progress:
+          type: object
+          readOnly: true
+          description: "queued/loading: прогресс запуска от агента (скачивание весов, загрузка движка)"
+          properties: {pct: {type: integer}, message: {type: string}}
+        context_length: {type: integer, minimum: 1}
+        n_gpu_layers: {type: integer, minimum: 0}
+        n_parallel: {type: integer, minimum: 1}
+        batch_size: {type: integer, minimum: 1}
+        format: {type: string, enum: [safetensors, gguf]}
+        kv_cache_bytes: {type: integer, minimum: 0, description: "бюджет KV-cache → vLLM --kv-cache-memory-bytes (ADR-001 §6)"}
+        kv_cache_dtype: {type: string, description: "auto | fp8 | …"}
+        chat_template: {type: string}
+        speculative: {$ref: '#/components/schemas/Speculative'}
+        sampling: {$ref: '#/components/schemas/Sampling'}
+        extra_args: {type: array, items: {type: string}, description: дополнительные флаги движка}
+        mounts:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/Mount'}
+          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт Flowboard); source только под settings.mount_allowed_roots"
+        env:
+          type: object
+          maxProperties: 32
+          additionalProperties: {type: string, maxLength: 4096}
+          propertyNames: {pattern: '^[A-Z_][A-Z0-9_]{0,63}$'}
+          description: "переменные окружения контейнера; секреты (HF_TOKEN и т.п.) сюда не кладут — только hf_token_name"
+        placement_node_id: {type: string, description: явный узел; пусто — выбирает планировщик}
+        relocation_policy: {type: string, enum: [migrate, stop], default: migrate}
+        protected: {type: boolean, default: false, description: "термо-политика не останавливает модель на critical (NF-6)"}
+        aliases: {type: array, items: {type: string, pattern: '^[a-zA-Z0-9._/-]{1,128}$'}, description: доп. имена в Gateway (совместимость с клиентами прототипа, RT-28)}
+        budget_bytes: {type: integer, readOnly: true, description: weights + kv_cache_bytes + engine_overhead_bytes}
+        weights: {$ref: '#/components/schemas/Weights'}
+        node_ids: {type: array, items: {type: string}}
+        serving_port: {type: integer, description: 18000–18999 (B14)}
+        error: {type: string, description: причина status=error}
+        created_at_ms: {type: integer, format: int64}
+        updated_at_ms: {type: integer, format: int64}
+    ModelCreate:
+      type: object
+      required: [name, weights, task, engine]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
+        display_name: {type: string}
+        weights: {$ref: '#/components/schemas/Weights'}
+        task: {type: string, enum: [chat_completions, completions, embeddings]}
+        engine: {type: string, description: engine:version}
+        quant: {type: string}
+        context_length: {type: integer, minimum: 1}
+        n_gpu_layers: {type: integer, minimum: 0}
+        n_parallel: {type: integer, minimum: 1}
+        batch_size: {type: integer, minimum: 1}
+        format: {type: string, enum: [safetensors, gguf]}
+        kv_cache_bytes: {type: integer, minimum: 0, description: "бюджет KV-cache → vLLM --kv-cache-memory-bytes (ADR-001 §6)"}
+        kv_cache_dtype: {type: string, description: "auto | fp8 | …"}
+        chat_template: {type: string}
+        speculative: {$ref: '#/components/schemas/Speculative'}
+        sampling: {$ref: '#/components/schemas/Sampling'}
+        extra_args: {type: array, items: {type: string}, description: дополнительные флаги движка}
+        mounts:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/Mount'}
+          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт Flowboard); source только под settings.mount_allowed_roots"
+        env:
+          type: object
+          maxProperties: 32
+          additionalProperties: {type: string, maxLength: 4096}
+          propertyNames: {pattern: '^[A-Z_][A-Z0-9_]{0,63}$'}
+          description: "переменные окружения контейнера; секреты (HF_TOKEN и т.п.) сюда не кладут — только hf_token_name"
+        placement_node_id: {type: string, description: явный узел; пусто — выбирает планировщик}
+        relocation_policy: {type: string, enum: [migrate, stop], default: migrate}
+        protected: {type: boolean, default: false, description: "термо-политика не останавливает модель на critical (NF-6)"}
+        aliases: {type: array, items: {type: string, pattern: '^[a-zA-Z0-9._/-]{1,128}$'}, description: доп. имена в Gateway (совместимость с клиентами прототипа, RT-28)}
+        auto_start: {type: boolean, default: false}
+    ModelUpdate:
+      type: object
+      description: все поля опциональны; serving → 409 (кроме context_length/n_parallel hot fields)
+      properties:
+        display_name: {type: string}
+        weights: {$ref: '#/components/schemas/Weights'}
+        engine: {type: string}
+        quant: {type: string}
+        context_length: {type: integer, minimum: 1}
+        n_gpu_layers: {type: integer, minimum: 0}
+        n_parallel: {type: integer, minimum: 1}
+        batch_size: {type: integer, minimum: 1}
+        format: {type: string, enum: [safetensors, gguf]}
+        kv_cache_bytes: {type: integer, minimum: 0, description: "бюджет KV-cache → vLLM --kv-cache-memory-bytes (ADR-001 §6)"}
+        kv_cache_dtype: {type: string, description: "auto | fp8 | …"}
+        chat_template: {type: string}
+        speculative: {$ref: '#/components/schemas/Speculative'}
+        sampling: {$ref: '#/components/schemas/Sampling'}
+        extra_args: {type: array, items: {type: string}, description: дополнительные флаги движка}
+        mounts:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/Mount'}
+          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт Flowboard); source только под settings.mount_allowed_roots"
+        env:
+          type: object
+          maxProperties: 32
+          additionalProperties: {type: string, maxLength: 4096}
+          propertyNames: {pattern: '^[A-Z_][A-Z0-9_]{0,63}$'}
+          description: "переменные окружения контейнера; секреты (HF_TOKEN и т.п.) сюда не кладут — только hf_token_name"
+        placement_node_id: {type: string, description: явный узел; пусто — выбирает планировщик}
+        relocation_policy: {type: string, enum: [migrate, stop], default: migrate}
+        protected: {type: boolean, default: false, description: "термо-политика не останавливает модель на critical (NF-6)"}
+        aliases: {type: array, items: {type: string, pattern: '^[a-zA-Z0-9._/-]{1,128}$'}, description: доп. имена в Gateway (совместимость с клиентами прототипа, RT-28)}
+    ModelRequestItem:
+      type: object
+      required: [request_id, ts_ms, model_id, status]
+      properties:
+        request_id: {type: string}
+        ts_ms: {type: integer, format: int64}
+        model_id: {type: string}
+        tokens_in: {type: integer}
+        tokens_out: {type: integer}
+        ttft_ms: {type: integer}
+        latency_ms: {type: integer}
+        status: {type: string, enum: [ok, abort]}
+        model_name: {type: string, description: "только в /requests"}
+        key: {type: string, description: "алиас ключа шлюза или начало хеша; сам ключ не хранится"}
+        team: {type: string}
+        client_ip: {type: string}
+        error: {type: string, description: "код · класс · начало сообщения (≤ 200 символов)"}
+    FitResult:
+      type: object
+      required: [model_id, estimated_bytes, available_bytes, fit_ratio, verdict]
+      properties:
+        model_id: {type: string}
+        estimated_bytes: {type: integer, description: "budget_bytes = weights + kv_cache_bytes + engine_overhead_bytes (ADR-001 §6)"}
+        available_bytes: {type: integer, description: capacity − бюджеты активных моделей − mem_used_unmanaged}
+        capacity_bytes: {type: integer, description: mem_total_bytes × (1 − headroom_pct/100)}
+        headroom_pct: {type: number, default: 10}
+        reserve_bytes: {type: integer}
+        fit_ratio: {type: number, description: "(Σ бюджетов + новая) / capacity; fit ≤ 0.9, tight 0.9–1.0, nofit > 1.0"}
+        verdict: {type: string, enum: [fit, tight, nofit]}
+        nodes: {type: array, items: {type: object, properties: {node_id: {type: string}, available_bytes: {type: integer}, fit_ratio: {type: number}, verdict: {type: string, enum: [fit, tight, nofit]}}}}
+    Cluster:
+      type: object
+      required: [cluster_id, nodes_total, nodes_online]
+      properties:
+        cluster_id: {type: string}
+        nodes_total: {type: integer}
+        nodes_online: {type: integer}
+        models_serving: {type: integer}
+        mem_used: {type: integer}
+        mem_total: {type: integer}
+        gpu_util_avg: {type: number}
+        cpu_util_avg: {type: number}
+        power_w: {type: number}
+        temp_max_c: {type: number, description: порог 85 critical (B17)}
+        alerts_active: {type: integer}
+        ttft_p95_ms: {type: number}
+        cache_hit_avg: {type: number}
+        error_rate_avg: {type: number}
+        models_active: {type: integer, description: queued + loading + serving}
+        disk_used: {type: integer}
+        disk_total: {type: integer}
+        tokens_per_sec: {type: number, description: сумма генерации по моделям}
+        ts_ms: {type: integer, format: int64}
+    ClusterBucket:
+      type: object
+      required: [ts_ms]
+      properties:
+        ts_ms: {type: integer, format: int64}
+        nodes_online: {type: integer}
+        models_serving: {type: integer}
+        mem_used: {type: integer}
+        mem_total: {type: integer}
+        gpu_util_avg: {type: number}
+        cpu_util_avg: {type: number}
+        power_w: {type: number}
+        temp_max_c: {type: number}
+        tokens_per_sec: {type: number}
+    AlertRule:
+      type: object
+      required: [id, severity, metric, threshold, scope]
+      properties:
+        id: {type: string}
+        severity: {type: string, enum: [info, warning, critical]}
+        metric: {type: string, enum: [gpu_temp_c, soc_temp_c, ttft_p95_ms, cache_hit_rate, error_rate, node_offline_s]}
+        threshold: {type: number}
+        scope: {type: string, enum: [node, model, cluster]}
+        enabled: {type: boolean}
+    AlertRuleCreate:
+      type: object
+      required: [severity, metric, threshold, scope]
+      properties:
+        severity: {type: string, enum: [info, warning, critical]}
+        metric: {type: string, enum: [gpu_temp_c, soc_temp_c, ttft_p95_ms, cache_hit_rate, error_rate, node_offline_s]}
+        threshold: {type: number}
+        scope: {type: string, enum: [node, model, cluster]}
+        enabled: {type: boolean}
+    AlertEvent:
+      type: object
+      required: [id, severity, state, metric, value, threshold, started_at_ms]
+      properties:
+        id: {type: string}
+        rule_id: {type: string}
+        severity: {type: string, enum: [info, warning, critical]}
+        state: {type: string, enum: [active, acknowledged, resolved]}
+        metric: {type: string}
+        value: {type: number}
+        threshold: {type: number}
+        node_id: {type: string}
+        model_id: {type: string}
+        started_at_ms: {type: integer, format: int64}
+        acked_at_ms: {type: integer, format: int64}
+        resolved_at_ms: {type: integer, format: int64}
+    LatencyHistogram:
+      type: object
+      properties:
+        count: {type: integer, description: запросов за окно}
+        p50_ms: {type: number}
+        p95_ms: {type: number}
+        buckets: {type: array, items: {type: object, properties: {le_ms: {type: number, nullable: true, description: "верхняя граница корзины; null — +Inf"}, count: {type: integer}}}}
+    HfToken:
+      type: object
+      required: [id, name, hosts]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        hosts: {type: array, items: {type: string}, description: "хосты, которым отдаётся токен (только https); по умолчанию — Hugging Face"}
+        created_at_ms: {type: integer, format: int64}
+        rotated_at_ms: {type: integer, format: int64}
+    GatewayModel:
+      type: object
+      required: [name, model_id, published]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
+        model_id: {type: string}
+        published: {type: boolean}
+        aliases: {type: array, items: {type: string}, description: доп. имена модели в LiteLLM (RT-28)}
+        updated_at_ms: {type: integer, format: int64}
+    GatewayRoute:
+      type: object
+      required: [id, alias, targets]
+      properties:
+        id: {type: string}
+        alias: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
+        targets: {type: array, items: {$ref: '#/components/schemas/GatewayRouteTarget'}}
+        router: {type: object, additionalProperties: true, description: sharding/qa/latency (integrations.md)}
+        updated_at_ms: {type: integer, format: int64}
+    GatewayRouteTarget:
+      type: object
+      required: [name, weight]
+      properties:
+        name: {type: string, description: опубликованное имя модели в шлюзе}
+        weight: {type: number, minimum: 0, maximum: 1, description: доля трафика среди целей одного order}
+        order: {type: integer, minimum: 1, maximum: 9, description: "1 — основная; 2+ — fallback, когда цели с меньшим order недоступны"}
+    GatewayRouteCreate:
+      type: object
+      required: [alias, targets]
+      properties:
+        alias: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
+        targets: {type: array, items: {$ref: '#/components/schemas/GatewayRouteTarget'}, minItems: 1}
+        router: {type: object, additionalProperties: true}
+    GatewayKey:
+      type: object
+      required: [id, name, scopes]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        scopes: {type: array, items: {type: string}}
+        hint: {type: string, description: "маска секрета от LiteLLM (sk-...abcd)"}
+        created_at_ms: {type: integer, format: int64}
+        rotated_at_ms: {type: integer, format: int64}
+        expires_at_ms: {type: integer, format: int64}
+        last_used_at_ms: {type: integer, format: int64}
+        blocked: {type: boolean}
+        spend: {type: number}
+        created_by: {type: string}
+    GatewayKeyCreated:
+      type: object
+      required: [id, name, scopes, key]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        scopes: {type: array, items: {type: string}}
+        key: {type: string, format: password, description: секрет однократно}
+        created_at_ms: {type: integer, format: int64}
+    About:
+      type: object
+      required: [product, version]
+      properties:
+        product: {type: string}
+        version: {type: string, description: "версия пакета (__version__ на момент сборки)"}
+        commit: {type: string, nullable: true, description: "короткий git-коммит сборки"}
+        built_at: {type: string, nullable: true, description: "время сборки, UTC ISO 8601"}
+        gateway_image: {type: string, nullable: true, description: "образ LiteLLM без digest"}
+        comfy_port: {type: integer, nullable: true, description: "порт HTTPS-прокси ComfyUI (https://<хост>:<порт>/<имя модели>/); null — выключен"}
+    AccessKey:
+      type: object
+      required: [id, name, scope, prefix, owner, created_at_ms]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        scope: {type: string, enum: [comfyui]}
+        prefix: {type: string, description: "первые символы ключа (dgxk_xxxx) для опознания"}
+        owner: {type: string, description: username владельца}
+        created_by: {type: string}
+        created_at_ms: {type: integer, format: int64}
+        expires_at_ms: {type: integer, format: int64, nullable: true}
+        last_used_at_ms: {type: integer, format: int64, nullable: true}
+        revoked_at_ms: {type: integer, format: int64, nullable: true}
+        key: {type: string, format: password, description: "сам ключ — только в ответе на создание; в БД хранится sha256"}
+    User:
+      type: object
+      required: [id, username, role, source]
+      properties:
+        id: {type: string}
+        username: {type: string}
+        display_name: {type: string}
+        role: {type: string, enum: [viewer, operator, admin]}
+        source: {type: string, enum: [local, oidc], description: локальная учётная запись или пользователь Keycloak}
+        disabled: {type: boolean}
+        last_login_ms: {type: integer, format: int64}
+        prefs: {$ref: '#/components/schemas/UserPrefs'}
+    UserPrefs:
+      type: object
+      additionalProperties: false
+      description: настройки интерфейса; нет поля — тема системы и язык браузера
+      properties:
+        theme: {type: [string, "null"], enum: [light, dark, system, null]}
+        lang: {type: [string, "null"], enum: [ru, en, null]}
+    UserCreate:
+      type: object
+      required: [username, password, role]
+      properties:
+        username: {type: string, pattern: '^[a-z0-9._-]{1,64}$'}
+        display_name: {type: string}
+        password: {type: string, format: password, minLength: 12}
+        role: {type: string, enum: [viewer, operator, admin]}
+    UserUpdate:
+      type: object
+      properties:
+        display_name: {type: string}
+        password: {type: string, format: password, minLength: 12}
+        role: {type: string, enum: [viewer, operator, admin]}
+        disabled: {type: boolean}
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string, format: password}
+    LoginResponse:
+      type: object
+      required: [access_token, expires_ms, user]
+      properties:
+        access_token: {type: string, description: JWT для API (TTL 900 с); UI использует session-cookie}
+        expires_ms: {type: integer, format: int64}
+        user: {$ref: '#/components/schemas/User'}
+    StreamMessage:
+      type: object
+      required: [type, ts_ms]
+      properties:
+        type: {type: string, enum: [telemetry, model_metrics, alert, operation]}
+        ts_ms: {type: integer, format: int64}
+        node_id: {type: string}
+        model_id: {type: string}
+        payload: {type: object, additionalProperties: true}
+
+paths:
+  /healthz:
+    get:
+      tags: [system]
+      summary: liveness (без auth)
+      security: []
+      operationId: getHealthz
+      responses:
+        '200': {description: ok}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /readyz:
+    get:
+      tags: [system]
+      summary: readiness — реестр + Prometheus + LiteLLM reachable (без auth)
+      security: []
+      operationId: getReadyz
+      responses:
+        '200': {description: ready}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /about:
+    get:
+      tags: [system]
+      summary: версия и сборка CP (VERSION/REVISION), образ шлюза; только после входа
+      operationId: getAbout
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/About'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: локальный вход по логину и паролю (ADR-001 §4)
+      operationId: login
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoginRequest'}}}}
+      responses:
+        '200':
+          description: "успех: JWT в теле + Set-Cookie dgx_session (HttpOnly, Secure, SameSite=Strict)"
+          content: {application/json: {schema: {$ref: '#/components/schemas/LoginResponse'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: завершить сессию
+      operationId: logout
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: сессия завершена}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: текущий пользователь и роль
+      operationId: getMe
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/me/prefs:
+    patch:
+      tags: [auth]
+      summary: свои настройки интерфейса (тема, язык); null у поля — умолчание
+      operationId: updateMyPrefs
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UserPrefs'}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/oidc/login:
+    get:
+      tags: [auth]
+      summary: redirect в Keycloak (если настроен settings.oidc_issuer)
+      operationId: oidcLogin
+      security: []
+      responses:
+        '302': {description: redirect на authorization endpoint}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/oidc/callback:
+    get:
+      tags: [auth]
+      summary: callback Code+PKCE → session-cookie, маппинг ролей realm → viewer/operator/admin
+      operationId: oidcCallback
+      security: []
+      parameters:
+        - {name: code, in: query, required: true, schema: {type: string}}
+        - {name: state, in: query, required: true, schema: {type: string}}
+      responses:
+        '302': {description: redirect в UI с установленной сессией}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/User'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [users]
+      summary: создать локального пользователя (пароль — argon2id)
+      operationId: createUser
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UserCreate'}}}}
+      responses:
+        '201': {description: создан, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /users/{user_id}:
+    parameters: [{name: user_id, in: path, required: true, schema: {type: string}}]
+    patch:
+      tags: [users]
+      summary: роль/пароль/блокировка; последнего активного admin отключить нельзя (409)
+      operationId: updateUser
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UserUpdate'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: удалён}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /cluster:
+    get:
+      tags: [cluster]
+      summary: агрегаты кластера (B15)
+      operationId: getCluster
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200':
+          description: ok
+          content: {application/json: {schema: {$ref: '#/components/schemas/Cluster'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /cluster/history:
+    get:
+      tags: [cluster]
+      summary: история агрегатов (B15)
+      operationId: getClusterHistory
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {$ref: '#/components/parameters/Step'}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              {schema: {type: array, items: {$ref: '#/components/schemas/ClusterBucket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /cluster/history/split:
+    get:
+      tags: [cluster]
+      summary: история нагрузки по линии на узел (gpu|cpu|mem|temp|power) или модель@узел (tps)
+      description: >
+        Ряды — по узлу (key = node_id) или по модели на узле (key = model_id@node_id), имена из реестра.
+        Линия кластера — ключ `_total` в бакетах (среднее GPU/CPU, сумма памяти/питания/ток/с; у температуры нет).
+      operationId: getClusterHistorySplit
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: metric, in: query, required: true, schema: {type: string, enum: [gpu, cpu, mem, temp, power, tps]}}
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {$ref: '#/components/parameters/Step'}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [metric, series, buckets]
+                properties:
+                  metric: {type: string}
+                  series:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, node_id, node]
+                      properties:
+                        key: {type: string}
+                        node_id: {type: string}
+                        node: {type: string}
+                        model_id: {type: string}
+                        model: {type: string}
+                  buckets:
+                    type: array
+                    items: {type: object, required: [ts_ms], properties: {ts_ms: {type: integer, format: int64}},
+                            additionalProperties: {type: number}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /nodes:
+    get:
+      tags: [nodes]
+      summary: список узлов
+      operationId: listNodes
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200':
+          description: ok
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Node'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [nodes]
+      summary: добавить узел → pairing_code (B3)
+      operationId: createNode
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties: {name: {type: string}, tags: {type: array, items: {type: string}}}
+      responses:
+        '201':
+          description: pairing credentials (TTL 900 с, одноразовый)
+          content: {application/json: {schema: {$ref: '#/components/schemas/PairingTicket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /pair:
+    post:
+      tags: [nodes]
+      summary: обмен pairing_code на SVID leaf (без auth, B3)
+      security: []
+      operationId: pairNode
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PairRequest'}}}
+      responses:
+        '201':
+          description: leaf 1 ч + CA bundle
+          content: {application/json: {schema: {$ref: '#/components/schemas/PairResponse'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /nodes/{node_id}:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [nodes]
+      operationId: getNode
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Node'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      tags: [nodes]
+      summary: drain + отзыв allowlist (B3)
+      operationId: deleteNode
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '202':
+          description: операция drain принята
+          content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /nodes/{node_id}/repair:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: новый pairing_code для того же узла (агент был выключен дольше срока leaf)
+      operationId: repairNode
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '201': {description: код выдан, content: {application/json: {schema: {$ref: '#/components/schemas/PairingTicket'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /nodes/{node_id}/network:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [nodes]
+      summary: интерфейсы ethernet/Wi-Fi узла (NetworkManager); writable=false — нет правила polkit
+      operationId: getNodeNetwork
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: интерфейсы, content: {application/json: {schema: {type: object}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /nodes/{node_id}/network/wifi/scan:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: поиск сетей Wi-Fi
+      operationId: scanNodeWifi
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters: [{name: device, in: query, schema: {type: string}}]
+      responses:
+        '200': {description: сети, content: {application/json: {schema: {type: object}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /nodes/{node_id}/network/wifi:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: подключить Wi-Fi (с автоматическим откатом через rollback_s без confirm); пароль не сохраняется в CP
+      operationId: connectNodeWifi
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [device, ssid], properties: {
+          device: {type: string}, ssid: {type: string, maxLength: 32}, password: {type: string, minLength: 8, maxLength: 63},
+          rollback_s: {type: integer, minimum: 30, maximum: 600, default: 90}, force: {type: boolean}}}}}
+      responses:
+        '200': {description: 'применено (checkpoint, rollback_s)', content: {application/json: {schema: {type: object}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {description: агент отказал}
+  /nodes/{node_id}/network/ipv4:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: IPv4 DHCP или статика (с автоматическим откатом)
+      operationId: setNodeIpv4
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [device, method], properties: {
+          device: {type: string}, method: {type: string, enum: [auto, manual]}, address: {type: string, description: CIDR},
+          gateway: {type: string}, dns: {type: array, maxItems: 3, items: {type: string}},
+          rollback_s: {type: integer, minimum: 30, maximum: 600, default: 90}, force: {type: boolean}}}}}
+      responses:
+        '200': {description: 'применено (checkpoint, rollback_s)', content: {application/json: {schema: {type: object}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {description: агент отказал}
+  /nodes/{node_id}/network/confirm:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: оставить изменение (удалить checkpoint)
+      operationId: confirmNodeNetwork
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [checkpoint], properties: {checkpoint: {type: string}}}}}}
+      responses:
+        '200': {description: ок}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /nodes/{node_id}/network/rollback:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: вернуть прежние настройки сейчас
+      operationId: rollbackNodeNetwork
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [checkpoint], properties: {checkpoint: {type: string}}}}}}
+      responses:
+        '200': {description: ок}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /nodes/{node_id}/history:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [nodes]
+      summary: история телеметрии узла (B15)
+      operationId: getNodeHistory
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {$ref: '#/components/parameters/Step'}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              {schema: {type: array, items: {$ref: '#/components/schemas/NodeTelemetryBucket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /engines:
+    get:
+      tags: [engines]
+      summary: каталог движков с версиями/каналами (B16)
+      operationId: listEngines
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Engine'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /engines/{engine}/{version}:
+    parameters:
+      - {name: engine, in: path, required: true, schema: {type: string, enum: [llama.cpp, vllm, comfyui]}}
+      - {name: version, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [engines]
+      summary: версия движка + compat (cuda_compat, torch_min)
+      operationId: getEngineVersion
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/EngineVersion'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      tags: [engines]
+      summary: убрать запись окружения из каталога (нет узлов и моделей)
+      operationId: forgetEngine
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: удалено}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /engines/{engine}/{version}/install:
+    parameters:
+      - {name: engine, in: path, required: true, schema: {type: string, enum: [llama.cpp, vllm, comfyui]}}
+      - {name: version, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [engines]
+      summary: install-план env на узлы (B16, install-plan манифест)
+      operationId: installEngine
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EnvInstallRequest'}}}
+      responses:
+        '202': {description: план принят, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /engines/{engine}/{version}/image:
+    parameters:
+      - {name: engine, in: path, required: true, schema: {type: string, enum: [llama.cpp, vllm, comfyui]}}
+      - {name: version, in: path, required: true, schema: {type: string}}
+      - {name: t, in: query, required: true, schema: {type: string}, description: токен из команды ENV_INSTALL (2 ч)}
+    get:
+      tags: [engines]
+      summary: поток docker save образа source=build для агента узла без образа (без auth, по токену)
+      security: []
+      operationId: getEngineImage
+      responses:
+        '200': {description: tar-поток docker save, content: {application/x-tar: {schema: {type: string, format: binary}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /engines/{engine}/{version}/uninstall:
+    parameters:
+      - {name: engine, in: path, required: true, schema: {type: string, enum: [llama.cpp, vllm, comfyui]}}
+      - {name: version, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [engines]
+      summary: удалить env (refcount>0 → 409, B12)
+      operationId: uninstallEngine
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {node_ids: {type: array, items: {type: string}}, force: {type: boolean, default: false}}}
+      responses:
+        '202': {description: принято, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models:
+    get:
+      tags: [models]
+      operationId: listModels
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Model'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [models]
+      operationId: createModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ModelCreate'}}}}
+      responses:
+        '201': {description: draft создан, content: {application/json: {schema: {$ref: '#/components/schemas/Model'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/batch:
+    post:
+      tags: [models]
+      summary: пакетный старт/стоп (B13)
+      operationId: batchModels
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, model_ids]
+              properties:
+                action: {type: string, enum: [start, stop, restart, reload]}
+                model_ids: {type: array, items: {type: string}, minItems: 1}
+      responses:
+        '202': {description: batch-операция, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /models/{model_id}:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      operationId: getModel
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Model'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    patch:
+      tags: [models]
+      summary: изменение конфигурации (B12 — 409 на serving)
+      operationId: updateModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ModelUpdate'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Model'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+    delete:
+      tags: [models]
+      summary: stop+drain+удаление (B12)
+      operationId: deleteModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '202': {description: принято, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /models/{model_id}/transitions:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: журнал переходов статуса с причинами (B12)
+      operationId: listModelTransitions
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters: [{name: limit, in: query, schema: {type: integer, default: 50}}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ModelStatusEvent'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/{model_id}/start:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [models]
+      summary: запуск (placement по fit, B12)
+      operationId: startModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {node_id: {type: string, description: явное размещение (опционально)}}}
+      responses:
+        '202': {description: queued, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /models/{model_id}/replicas:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [models]
+      summary: реплика модели на другом узле (те же параметры, то же имя в шлюзе, свой порт и статус)
+      operationId: createModelReplica
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [node_id], properties: {node_id: {type: string}, start: {type: boolean, default: false}}}
+      responses:
+        '201': {description: создана, content: {application/json: {schema: {$ref: '#/components/schemas/Model'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /models/{model_id}/stop:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [models]
+      operationId: stopModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '202': {description: принято, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /models/{model_id}/restart:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [models]
+      operationId: restartModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '202': {description: принято, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /models/{model_id}/reload:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [models]
+      summary: перезагрузка весов/конфигурации (restart контейнера с новой ревизией)
+      operationId: reloadModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '202': {description: принято, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /models/{model_id}/metrics:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: runtime-метрики; не serving → 409 (RT-10a)
+      operationId: getModelMetrics
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/ModelMetrics'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/{model_id}/requests:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: журнал запросов модели (B15)
+      operationId: listModelRequests
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {name: status, in: query, schema: {type: string, enum: [ok, abort]}}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ModelRequestItem'}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /requests:
+    get:
+      tags: [models]
+      summary: общий журнал запросов через шлюз (B15) — все модели, фильтры, постранично (before)
+      operationId: listRequests
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: model_id, in: query, schema: {type: string}}
+        - {name: key, in: query, schema: {type: string}, description: "алиас ключа шлюза или начало его хеша (12 символов)"}
+        - {name: status, in: query, schema: {type: string, enum: [ok, abort]}}
+        - {name: from, in: query, schema: {type: integer, format: int64}, description: "epoch ms, по умолчанию now − 7 дней"}
+        - {$ref: '#/components/parameters/To'}
+        - {name: before, in: query, schema: {type: integer, format: int64}, description: "ts_ms последней записи прошлой страницы"}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, summary, keys]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ModelRequestItem'}}
+                  next_before: {type: [integer, 'null'], format: int64}
+                  summary:
+                    type: object
+                    properties:
+                      requests: {type: integer}
+                      errors: {type: integer}
+                      tokens_in: {type: integer}
+                      tokens_out: {type: integer}
+                  keys:
+                    type: array
+                    items: {type: object, properties: {key: {type: string}, n: {type: integer}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /models/{model_id}/history:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: история runtime-метрик модели (dgx_model_* из Prometheus) для графиков карточки
+      operationId: getModelHistory
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {$ref: '#/components/parameters/Step'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ModelMetricsBucket'}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/{model_id}/latency:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: "распределение задержек за окно (гистограммы vLLM): TTFT, TPOT, очередь, полное время — p50/p95 и число запросов"
+      operationId: getModelLatency
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: window_s, in: query, schema: {type: integer, minimum: 60, maximum: 604800, default: 900}}
+      responses:
+        '200':
+          description: "ключа нет — гистограммы нет (llama.cpp) или запросов за окно не было"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  window_s: {type: integer}
+                  ttft: {$ref: '#/components/schemas/LatencyHistogram'}
+                  tpot: {$ref: '#/components/schemas/LatencyHistogram'}
+                  queue: {$ref: '#/components/schemas/LatencyHistogram'}
+                  e2e: {$ref: '#/components/schemas/LatencyHistogram'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/{model_id}/chat:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [models]
+      summary: тестовый чат с запущенной моделью — прямо в движок или через шлюз, поток SSE OpenAI chat.completions
+      operationId: chatModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: {type: string, enum: [system, user, assistant]}
+                      content: {type: string, maxLength: 200000}
+                max_tokens: {type: integer, minimum: 1, maximum: 32768, default: 1024}
+                temperature: {type: number, minimum: 0, maximum: 2}
+                top_p: {type: number, exclusiveMinimum: 0, maximum: 1}
+                top_k: {type: integer, minimum: -1, maximum: 1000}
+                reasoning: {type: string, enum: ['off', 'on', none, minimal, low, medium, high, xhigh, max], description: "в chat_template_kwargs — enable_thinking (вкл/выкл) и reasoning_effort (уровень); что понимает модель, решает её шаблон"}
+                web_search: {type: boolean, default: false, description: "модели дан инструмент web_search; ищет CP через свой SearXNG (settings.chat_search_url), событие data.dgx_tool показывает запрос и источники"}
+                via: {type: string, enum: [engine, gateway], default: engine, description: "engine — прямо в движок; gateway — через шлюз по имени публикации (master key остаётся в CP)"}
+      responses:
+        '200':
+          description: поток событий движка как есть (data — chat.completion.chunk, последний usage, затем [DONE])
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/{model_id}/logs:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: хвост лога контейнера модели и фактическая команда запуска (агент docker logs/inspect, ждёт до 10 с)
+      operationId: getModelLogs
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters: [{name: tail, in: query, schema: {type: integer, minimum: 10, maximum: 5000, default: 500}}]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node_id: {type: string}
+                  ts_ms: {type: integer}
+                  found: {type: boolean, description: контейнер модели есть на узле}
+                  text: {type: string}
+                  container_status: {type: string}
+                  started_at: {type: string}
+                  command: {type: string}
+                  mounts: {type: array, items: {type: string}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /models/{model_id}/fit:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [models]
+      summary: оценка fit по формуле ADR-001 §6 (до/во время старта)
+      operationId: getModelFit
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/FitResult'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /operations:
+    get:
+      tags: [ops]
+      operationId: listOperations
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [queued, running, succeeded, failed, cancelled]}}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Operation'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /operations/{operation_id}/cancel:
+    parameters: [{name: operation_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [ops]
+      summary: "отменить установку окружения или скачивание весов: агенту уходит CancelCommand, итог — failed «отменено: …»; в очереди или узел не в сети — cancelled сразу"
+      operationId: cancelOperation
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {reason: {type: string, maxLength: 200}}}
+      responses:
+        '200': {description: операция после запроса отмены, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /operations/{operation_id}:
+    parameters: [{name: operation_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [ops]
+      summary: статус асинхронной операции (B13)
+      operationId: getOperation
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /alerts/rules:
+    get:
+      tags: [alerts]
+      operationId: listAlertRules
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AlertRule'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [alerts]
+      summary: создать правило/порог (B15)
+      operationId: createAlertRule
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AlertRuleCreate'}}}}
+      responses:
+        '201': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AlertRule'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /alerts/rules/{rule_id}:
+    parameters: [{name: rule_id, in: path, required: true, schema: {type: string}}]
+    patch:
+      tags: [alerts]
+      operationId: updateAlertRule
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AlertRuleCreate'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AlertRule'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [alerts]
+      operationId: deleteAlertRule
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: удалено}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /alerts/events:
+    get:
+      tags: [alerts]
+      operationId: listAlertEvents
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: state, in: query, schema: {type: string, enum: [active, acknowledged, resolved]}}
+        - {name: severity, in: query, schema: {type: string, enum: [info, warning, critical]}}
+        - {$ref: '#/components/parameters/NodeId'}
+        - {$ref: '#/components/parameters/ModelId'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AlertEvent'}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /alerts/events/{event_id}/ack:
+    parameters: [{name: event_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [alerts]
+      operationId: ackAlertEvent
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AlertEvent'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /hf/tokens:
+    get:
+      tags: [hf]
+      summary: список HF-токенов (метаданные, секрет не отдаётся) — operator выбирает токен в форме модели
+      operationId: listHfTokens
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/HfToken'}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [hf]
+      summary: создать HF-токен (AES-256-GCM в БД)
+      operationId: createHfToken
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name, token], properties: {name: {type: string}, token: {type: string, format: password}, hosts: {type: array, maxItems: 16, items: {type: string}, description: "имена хостов, например civitai.com; пусто — Hugging Face"}}}
+      responses:
+        '201': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/HfToken'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /hf/tokens/{token_id}:
+    parameters: [{name: token_id, in: path, required: true, schema: {type: string}}]
+    patch:
+      tags: [hf]
+      summary: сменить хосты, которым отдаётся токен
+      operationId: updateHfToken
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [hosts], properties: {hosts: {type: array, minItems: 1, maxItems: 16, items: {type: string}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/HfToken'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [hf]
+      summary: удалить (модели с hf source → 409)
+      operationId: deleteHfToken
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: удалено}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /access-keys:
+    get:
+      tags: [access-keys]
+      summary: ключи агентов к ComfyUI (Bearer dgxk_… на HTTPS-прокси ComfyUI); operator — свои, admin — все
+      operationId: listAccessKeys
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AccessKey'}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [access-keys]
+      summary: создать ключ (показывается один раз); действует, пока владелец активен и не ниже operator
+      operationId: createAccessKey
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 64}
+                scope: {type: string, enum: [comfyui], default: comfyui}
+                expires_days: {type: integer, minimum: 1, maximum: 3650, nullable: true}
+      responses:
+        '201': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AccessKey'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /access-keys/{key_id}:
+    parameters: [{name: key_id, in: path, required: true, schema: {type: string}}]
+    delete:
+      tags: [access-keys]
+      summary: отозвать ключ (свой; admin — любой)
+      operationId: revokeAccessKey
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: отозван}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /weights:
+    get:
+      tags: [weights]
+      summary: библиотека весов — опись узлов (каталоги моделей, GGUF, кэш HF/URL), кто использует, операции
+      operationId: getWeightsLibrary
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roots: {type: array, items: {type: string}}
+                  cache_dir: {type: string}
+                  scans: {type: array, items: {type: object, properties: {node_id: {type: string}, node_name: {type: string}, scanned_at_ms: {type: integer}, truncated: {type: boolean}}}}
+                  entries: {type: array, items: {$ref: '#/components/schemas/WeightsEntry'}}
+                  operations: {type: array, items: {$ref: '#/components/schemas/Operation'}}
+                  gguf_files: {type: array, description: "GGUF-файлы (первый шард), скачанные с HF в кэш узла", items: {type: object, properties: {node_id: {type: string}, node_name: {type: string}, path: {type: string}, repo: {type: string}, size_bytes: {type: integer}}}}
+                  comfy:
+                    type: object
+                    description: модели ComfyUI (settings.comfyui_models_dir) и сохранённые workflows узлов
+                    properties:
+                      models_dir: {type: string, description: "пусто — не задан"}
+                      workflows:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            node_id: {type: string}
+                            node_name: {type: string}
+                            name: {type: string}
+                            uses: {type: array, items: {type: string}}
+                            missing: {type: array, description: "объявлены в workflow (properties.models), нет на узле", items: {type: object, properties: {name: {type: string}, directory: {type: string}, url: {type: string}}}}
+                            unknown: {type: array, items: {type: string}, description: "упомянуты, но не найдены и без ссылки"}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    delete:
+      tags: [weights]
+      summary: удалить запись с диска узла — только из последней описи и если не используется ни одной моделью (409)
+      operationId: deleteWeights
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: node_id, in: query, required: true, schema: {type: string}}
+        - {name: path, in: query, required: true, schema: {type: string}}
+      responses:
+        '202': {description: операция, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /weights/scan:
+    post:
+      tags: [weights]
+      summary: обновить опись весов на узлах онлайн (агент обходит mount_allowed_roots и кэш hub)
+      operationId: scanWeights
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {content: {application/json: {schema: {type: object, properties: {node_id: {type: string}}}}}}
+      responses:
+        '202': {description: операции, content: {application/json: {schema: {type: object, properties: {operation_ids: {type: array, items: {type: string}}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /weights/comfy:
+    put:
+      tags: [weights]
+      summary: каталог моделей ComfyUI на узлах (пусто — выключить); сразу обновляет опись узлов
+      operationId: setComfyModelsDir
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [models_dir], properties: {models_dir: {type: string}}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: object, properties: {models_dir: {type: string}, operation_ids: {type: array, items: {type: string}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /weights/fetch:
+    post:
+      tags: [weights]
+      summary: скачать веса заранее (HF/URL) в кэш узла — тот же путь, что у модели с этим источником
+      operationId: fetchWeights
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_kind]
+              properties:
+                node_id: {type: string}
+                source_kind: {type: string, enum: [hf, url]}
+                hf: {type: object, properties: {repo: {type: string}, revision: {type: string}, mode: {type: string, enum: [snapshot, file]}, file: {type: string}, token_name: {type: string}}}
+                url: {type: object, properties: {url: {type: string}, sha256: {type: string}, token_name: {type: string, description: "сохранённый токен → Authorization: Bearer (Civitai)"}}}
+                size_bytes: {type: integer}
+                comfy: {type: object, required: [category], description: "модель ComfyUI → <comfyui_models_dir>/<category>/<filename>", properties: {category: {type: string}, filename: {type: string, description: "по умолчанию — имя файла из hf.file / url"}}}
+      responses:
+        '202': {description: операция, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /models/{model_id}/bench:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [bench]
+      summary: история прогонов модели, регрессии относительно предыдущих прогонов, подписи метрик
+      operationId: getModelBench
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 30}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tests: {type: array, items: {type: string}}
+                  default_tests: {type: array, items: {type: string}}
+                  load_tests: {type: array, items: {type: string}, description: нельзя на защищённой модели}
+                  protected: {type: boolean}
+                  runs: {type: array, items: {$ref: '#/components/schemas/BenchRun'}}
+                  regressions: {type: array, items: {type: object, additionalProperties: true}}
+                  suite: {type: integer, description: "версия набора тестов; у прогона — context.suite (нет — 1). Прогоны разных версий не сравниваются, кроме GSM8K, MMLU-Pro и IFEval"}
+                  active: {description: идущий сейчас прогон (любой модели) или null, oneOf: [{$ref: '#/components/schemas/BenchRun'}, {type: 'null'}]}
+                  metrics: {type: object, additionalProperties: {type: object, properties: {label: {type: string}, unit: {type: string}, higher_is_better: {type: boolean}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [bench]
+      summary: запустить бенчмарк против работающей модели (один прогон на весь CP; отказ, если у моделей идут запросы, без force)
+      operationId: startModelBench
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tests: {type: array, items: {type: string, enum: [decode, complex, hardcore, conc, curve, prefill, stall, needle, tools, sanity, gsm8k, mmlu_pro, ifeval]}}
+                conc: {type: integer, minimum: 1, maximum: 64}
+                force: {type: boolean, default: false, description: пропустить проверку простоя (не для защищённых моделей)}
+                confirm_protected: {type: boolean, default: false, description: "явное согласие гонять защищённую модель: только в тишине (5 мин без запросов), без нагрузочных тестов, прогон прерывается при первом чужом запросе"}
+      responses:
+        '202': {description: прогон начат, content: {application/json: {schema: {$ref: '#/components/schemas/BenchRun'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+  /bench/latest:
+    get:
+      tags: [bench]
+      summary: последний удачный прогон каждой модели — для сравнения
+      operationId: getBenchLatest
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/BenchRun'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /bench/runs/{run_id}:
+    parameters: [{name: run_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [bench]
+      summary: прогон целиком — результат и хвост лога
+      operationId: getBenchRun
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/BenchRun'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [bench]
+      summary: отменить идущий прогон
+      operationId: cancelBenchRun
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: отменён}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /hf/resolve:
+    get:
+      tags: [hf]
+      summary: состав и размер репозитория HF на ревизии — те же файлы, что скачает агент (форма модели, fit)
+      operationId: resolveHfRepo
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: repo, in: query, required: true, schema: {type: string}, description: owner/name}
+        - {name: revision, in: query, schema: {type: string, default: main}}
+        - {name: mode, in: query, schema: {type: string, enum: [file, snapshot], default: snapshot}}
+        - {name: file, in: query, schema: {type: string}}
+        - {name: token_name, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repo: {type: string}
+                  revision: {type: string}
+                  commit: {type: string}
+                  gated: {type: boolean}
+                  private: {type: boolean}
+                  mode: {type: string}
+                  size_bytes: {type: integer}
+                  has_safetensors: {type: boolean}
+                  config: {type: object, description: "из config.json: architectures, model_type, vocab_size, hidden_size — сверка драфта с моделью", properties: {architectures: {type: array, items: {type: string}}, model_type: {type: string}, vocab_size: {type: integer}, hidden_size: {type: integer}}}
+                  files: {type: array, items: {type: object, properties: {name: {type: string}, size_bytes: {type: integer}, sha256: {type: string}}}}
+                  gguf: {type: array, items: {type: object, properties: {name: {type: string}, size_bytes: {type: integer}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /gateway/models:
+    get:
+      tags: [gateway]
+      summary: published модели шлюза (slug=name)
+      operationId: listGatewayModels
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GatewayModel'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [gateway]
+      summary: publish модели в шлюз (B4)
+      operationId: publishGatewayModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [model_id, name], properties: {model_id: {type: string}, name: {type: string, pattern: '^[a-z0-9-]{1,64}$'}}}
+      responses:
+        '201': {description: опубликована, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayModel'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /gateway/models/{name}:
+    parameters: [{name: name, in: path, required: true, schema: {type: string, pattern: '^[a-z0-9-]{1,64}$'}}]
+    delete:
+      tags: [gateway]
+      summary: unpublish
+      operationId: unpublishGatewayModel
+      security: [{oidc: [dgx.operator]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: снята с публикации}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /gateway/routes:
+    get:
+      tags: [gateway]
+      operationId: listGatewayRoutes
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GatewayRoute'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [gateway]
+      summary: алиас с weights/роутингом (B4)
+      operationId: createGatewayRoute
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayRouteCreate'}}}}
+      responses:
+        '201': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayRoute'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /gateway/routes/{route_id}:
+    parameters: [{name: route_id, in: path, required: true, schema: {type: string}}]
+    delete:
+      tags: [gateway]
+      operationId: deleteGatewayRoute
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: удалено}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /gateway/keys:
+    get:
+      tags: [gateway]
+      summary: ключи шлюза (метаданные без секрета)
+      operationId: listGatewayKeys
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GatewayKey'}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [gateway]
+      summary: выдать ключ (scopes=slug-алиасы)
+      operationId: createGatewayKey
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string, pattern: '^[A-Za-z0-9._ -]{1,64}$'}, scopes: {type: array, items: {type: string}, description: "имена моделей в шлюзе; пусто — все"}}}
+      responses:
+        '201': {description: секрет однократно в ответе, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayKeyCreated'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /gateway/keys/{key_id}:
+    parameters: [{name: key_id, in: path, required: true, schema: {type: string}}]
+    delete:
+      tags: [gateway]
+      summary: отзыв ключа
+      operationId: revokeGatewayKey
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '204': {description: отозван}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /gateway/keys/{key_id}/rotate:
+    parameters: [{name: key_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [gateway]
+      summary: ротация — новый секрет с тем же именем и моделями, старый переименован и истекает через 3600 с (grace)
+      operationId: rotateGatewayKey
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayKeyCreated'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /stream/telemetry:
+    get:
+      tags: [streams]
+      summary: WS/SSE поток телеметрии (B9); schema сообщения StreamMessage{type=telemetry}
+      operationId: streamTelemetry
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: interval_s, in: query, schema: {type: number, minimum: 0.2, maximum: 5, default: 2}, description: "не реже раза в interval_s при новой телеметрии"}
+        - {name: max_messages, in: query, schema: {type: integer, minimum: 0, default: 0}, description: "0 — бесконечно"}
+      responses:
+        '101': {description: "WebSocket upgrade, поток StreamMessage"}
+        '200': {description: "SSE stream (text/event-stream), события StreamMessage"}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /stream/models/{model_id}/metrics:
+    parameters: [{name: model_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [streams]
+      summary: WS/SSE метрики модели; schema StreamMessage{type=model_metrics}
+      operationId: streamModelMetrics
+      security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: interval_s, in: query, schema: {type: number, minimum: 1, maximum: 60, default: 5}}
+        - {name: max_messages, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '101': {description: "WebSocket upgrade, поток StreamMessage"}
+        '200': {description: SSE stream события StreamMessage}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}

@@ -1,0 +1,37 @@
+# Базовые пороги ADR-000 B17 / ADR-001 §7 (temp 75/85, ttft_p95 300ms, cache_hit 0.5, error_rate 0.01, offline 30s).
+# Канон порогов — alert_rule в реестре; CP генерирует generated/*.yml и делает reload. Этот файл — дефолты до первого запуска CP.
+groups:
+- name: dgx-thermal
+  rules:
+  - alert: NodeTempWarning
+    expr: dgx_node_gpu_temp_c >= 75
+    for: 5m
+    labels: {severity: warning, scope: node}
+  - alert: NodeTempCritical
+    expr: dgx_node_gpu_temp_c >= 85
+    for: 1m
+    labels: {severity: critical, scope: node}
+  - alert: SoCTempCritical
+    expr: dgx_node_soc_temp_c >= 97
+    for: 1m
+    labels: {severity: critical, scope: node}
+- name: dgx-availability
+  rules:
+  - alert: NodeOffline
+    expr: time() - dgx_node_last_seen_unix_seconds > 30
+    for: 0m
+    labels: {severity: critical, scope: node}
+- name: dgx-serving
+  rules:
+  - alert: ModelTTFTP95High
+    expr: dgx_model_ttft_p95_ms > 300
+    for: 10m
+    labels: {severity: warning, scope: model}
+  - alert: ModelCacheHitLow
+    expr: dgx_model_cache_hit_rate < 0.5
+    for: 15m
+    labels: {severity: warning, scope: model}
+  - alert: ModelErrorRateHigh
+    expr: rate(dgx_model_requests_errors_total[5m]) / clamp_min(rate(dgx_model_requests_total[5m]),1e-9) > 0.01
+    for: 10m
+    labels: {severity: warning, scope: model}
