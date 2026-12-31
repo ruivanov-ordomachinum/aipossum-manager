@@ -1,4 +1,5 @@
 """Проверка новой версии и подпись пакета выпуска (настоящий ssh-keygen, ключи — одноразовые)."""
+import base64
 import hashlib
 import io
 import json
@@ -143,3 +144,13 @@ def test_signature(signed, monkeypatch, capsys):
     _fails(tar, (key,), "нет файла")
     sign()
     assert verify_package(tar, (key,))
+
+
+def test_built_in_release_keys_are_valid():
+    assert relsig.RELEASE_KEYS
+    for k in relsig.RELEASE_KEYS:
+        kind, raw = relsig._strings(relsig._key_blob(k), 2)
+        assert kind == b"ssh-ed25519" and len(raw) == 32
+    # отпечаток, который владелец сверил у себя (ssh-keygen -lf): случайная правка ключа не пройдёт
+    prints = [base64.b64encode(hashlib.sha256(relsig._key_blob(k)).digest()).decode().rstrip("=") for k in relsig.RELEASE_KEYS]
+    assert "4ikh/l/BF9uqwic0t5tfRIeVq2wRIP+e91XVj2MkOnk" in prints

@@ -4,7 +4,7 @@ GitHub собирает `<пакет>.tar` и `<пакет>.tar.sha256`; вла�
 нет (`scripts/sign-release.sh`, обычный `ssh-keygen -Y sign`). Поэтому захваченный аккаунт GitHub не даёт права
 выпустить обновление. Имя файла входит в подписанное: старый подписанный пакет не выдать за новую версию.
 
-RELEASE_KEYS — открытые ключи (строки `ssh-ed25519 AAAA…`). Пусто — ключ ещё не создан, проверка не проходит ни у чего.
+RELEASE_KEYS — открытые ключи (строки `ssh-ed25519 AAAA…`). Замена ключа: сначала выпуск, подписанный старым, где есть оба.
 """
 
 from __future__ import annotations
@@ -19,7 +19,9 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-RELEASE_KEYS: tuple[str, ...] = ()
+RELEASE_KEYS: tuple[str, ...] = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINvpRNirDlhEJiYFVUrCFUdNaIABqjU3f0VY/QCfTr3E aipossum-release",   # 2026-12-31
+)
 NAMESPACE = b"aipossum-release"
 _LINE = re.compile(r"([0-9a-f]{64}) [ *]([A-Za-z0-9][A-Za-z0-9._-]*\.tar)\n?")
 
