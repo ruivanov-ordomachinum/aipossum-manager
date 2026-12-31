@@ -4,7 +4,7 @@
 #   bash scripts/release.sh                       — код, агент, UI, колёса Python, образы сервисов
 #   bash scripts/release.sh --engine vllm/vllm-openai:v0.30.0 --engine dgx-kit/llamacpp:gb10
 #                                                 — плюс образы движков (десятки ГБ; для полностью офлайн-узла)
-#   bash scripts/release.sh --no-images           — без образов (узел с доступом к registry)
+#   bash scripts/release.sh --no-images           — без образов: install.sh скачает те же версии сам (узел с доступом к registry)
 # Результат: dist/dgx-spark-manager-<версия>-arm64.tar (внутри install.sh и SHA256SUMS).
 # Образы сервисов берутся те, что уже проверены на этом узле: шлюз — DGX_GATEWAY_IMAGE из cp.env стенда.
 set -euo pipefail
@@ -109,6 +109,11 @@ if [ "$IMAGES" = 1 ]; then
   save sandbox "$SANDBOX_IMAGE"
   save searxng "$SEARXNG_IMAGE"
   for e in "${ENGINES[@]}"; do save engine "$e"; done
+else
+  # «-» вместо файла: install.sh скачает образ по дайджесту. Без этих строк чистая установка осталась бы без шлюза
+  for x in "gateway $GATEWAY_IMAGE" "gateway-db $PG_IMAGE" "prometheus $PROM_IMAGE" "sandbox $SANDBOX_IMAGE"; do
+    echo "${x%@*} - ${x#* }"
+  done > "$OUT/images/manifest"
 fi
 
 mine "$OUT"

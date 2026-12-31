@@ -22,6 +22,12 @@ jobs:
           VER=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' cp/dgx_cp/__init__.py)
           [ "$GITHUB_REF_NAME" = "v$VER" ] || { echo "тег $GITHUB_REF_NAME, а в коде $VER"; exit 1; }
       - run: bash scripts/release.sh --no-images
+      - name: пакет распаковывается, суммы сходятся, агент и образы на месте
+        run: |
+          cd dist && sha256sum -c ./*.tar.sha256 && mkdir ../t && tar -xf ./*.tar -C ../t && cd ../t/*/
+          sha256sum -c --quiet SHA256SUMS && cat VERSION && ls && cat images/manifest
+          [ "$(awk '$3 == "-" && $4 ~ /@sha256:/' images/manifest | wc -l)" = 4 ]
+          [ "$(agent/dgx-agent version)" = "$(awk '{print $1 "+" $2}' VERSION)" ]
       - uses: actions/upload-artifact@v7
         with: { name: package, path: "dist/*.tar*", retention-days: 7, if-no-files-found: error }
   attach:

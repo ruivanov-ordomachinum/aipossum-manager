@@ -387,10 +387,21 @@ fi
 [ "$FAILS" = 0 ] || { echo; echo "FAIL: $FAILS проверок не пройдено — исправьте и повторите"; exit 1; }
 [ "$MODE" = check ] && { echo; echo "OK: узел готов к установке"; exit 0; }
 
-step "образы из пакета"
+step "образы служб"
+# в пакете без образов вместо файла «-», а четвёртым полем — откуда скачать (с дайджестом). Ненужное не качаем:
+# прежний шлюз при обновлении остаётся на своём образе
+unneeded() { case "$1" in
+  gateway|gateway-db) [ "$GW_PORT" = 0 ] || { [ "$UPGRADE" = 1 ] && env_has "$OLD" DGX_GATEWAY_IMAGE; } ;;
+  prometheus) [ "$PROM" != 1 ] ;;
+  *) false ;; esac; }
 if [ -f "$PKG/images/manifest" ]; then
-  while read -r role img file; do
+  while read -r role img file from; do
     if docker image inspect "$img" >/dev/null 2>&1; then ok "$role: $img уже есть"
+    elif [ "$file" = - ] && unneeded "$role"; then :
+    elif [ "$file" = - ]; then
+      echo "   $role: скачивается $img"
+      docker pull -q "$from" </dev/null >/dev/null && docker tag "$from" "$img" && ok "$role: $img скачан" \
+        || { echo "FAIL: образ $from не скачался (сеть? docker info) — повторите или возьмите пакет с образами"; exit 1; }
     elif docker load -q -i "$PKG/images/$file" >/dev/null && docker image inspect "$img" >/dev/null 2>&1; then ok "$role: $img загружен"
     else echo "FAIL: образ $img не загрузился из images/$file (место на диске? docker info) — исправьте и повторите"; exit 1; fi
   done < "$PKG/images/manifest"

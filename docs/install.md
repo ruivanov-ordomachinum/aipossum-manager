@@ -9,7 +9,7 @@
 ```bash
 bash scripts/release.sh                                   # код, агент, UI, колёса Python, образы сервисов
 bash scripts/release.sh --engine vllm/vllm-openai:v0.30.0 # + образы движков — для узла совсем без сети (десятки ГБ)
-bash scripts/release.sh --no-images                       # без образов, если у узла есть доступ к registry
+bash scripts/release.sh --no-images                       # без образов: install.sh скачает те же версии сам
 ```
 
 Готовый пакет без образов GitHub собирает для каждого выпуска, начиная со следующего после v0.4.0: страница Releases →

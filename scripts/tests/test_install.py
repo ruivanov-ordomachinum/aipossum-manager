@@ -55,6 +55,8 @@ cmd = a[0]
 if cmd == "info": print("Runtimes: nvidia")
 elif cmd == "load":
     f = Path(a[a.index("-i") + 1]); (I / f.name.replace(".tar", "")).touch()
+elif cmd == "pull": print(a[-1])
+elif cmd == "tag": (I / re.sub(r"[/:@]", "_", a[2])).touch()
 elif cmd == "image":
     if not (I / re.sub(r"[/:@]", "_", a[2])).exists(): sys.exit(1)
 elif cmd == "inspect":
@@ -255,6 +257,29 @@ class Install(unittest.TestCase):
         return {f: (self.dir / f).read_text() for f in ("admin.pw", "data/gateway/gateway.env", "data/gateway/db.env")}
 
     # ── сценарии ──
+    def test_package_without_images_pulls_them(self):
+        m = self.pkg / "images/manifest"
+        full = m.read_text()
+        dig = "@sha256:" + "a" * 64
+        m.write_text("".join(f"{r} {i} - {i}{dig}\n" for r, i in (x.split()[:2] for x in full.splitlines())))
+        self.addCleanup(m.write_text, full)
+        (self.stub / "fail").write_text("pull")                 # сети нет — понятная ошибка, повтор продолжает
+        self.assertIn("не скачался", self.sh(ok=False))
+        (self.stub / "fail").unlink()
+        self.sh()
+        self.wait_gateway()                                     # шлюз есть, образ — по дайджесту, запуск — по имени
+        self.assertEqual(self.conf()["DGX_GATEWAY_IMAGE"], "gw/litellm:1")
+        log = (self.stub / "docker.log").read_text()
+        self.assertIn(f"pull -q gw/litellm:1{dig}", log)
+        self.assertIn(f"pull -q postgres:16{dig}", log)
+        # обновление на новый пакет не качает и не меняет шлюз, на котором сидят клиенты
+        m.write_text(m.read_text().replace("litellm:1", "litellm:2").replace("prom:3", "prom:4"))
+        self.sh()
+        log = (self.stub / "docker.log").read_text()
+        self.assertNotIn("pull -q gw/litellm:2", log)
+        self.assertIn("pull -q prom/prom:4", log)
+        self.assertEqual(self.conf()["DGX_GATEWAY_IMAGE"], "gw/litellm:1")
+
     def test_clean_install_is_closed_then_lan_then_uninstall(self):
         out = self.sh()
         self.wait_gateway()
