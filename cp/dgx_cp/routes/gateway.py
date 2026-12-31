@@ -1,6 +1,6 @@
 """/gateway/models — публикация моделей в LiteLLM (B4, ADR-001 §9); /gateway/keys — виртуальные ключи LiteLLM (RT-26).
 
-Ключи живут в БД шлюза (как у Flowboard), CP управляет ими через admin API LiteLLM с master key из gateway.env.
+Ключи живут в БД шлюза (как у клиентов прототипа), CP управляет ими через admin API LiteLLM с master key из gateway.env.
 Секрет ключа отдаётся только в ответе на создание/ротацию и нигде не сохраняется на стороне CP."""
 
 from __future__ import annotations

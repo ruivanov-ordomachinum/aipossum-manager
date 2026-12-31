@@ -1,4 +1,4 @@
--- Модель: доп. bind-mount и env контейнера движка (контракт Flowboard, docs/prototype/flowboard-contract.md).
+-- Модель: доп. bind-mount и env контейнера движка (контракт клиента шлюза).
 -- Применяется один раз, PRAGMA user_version=4.
 
 BEGIN;
@@ -13,7 +13,7 @@ ALTER TABLE model ADD COLUMN batch_size INTEGER CHECK (batch_size >= 1);
 ALTER TABLE model ADD COLUMN n_gpu_layers INTEGER CHECK (n_gpu_layers >= 0);
 ALTER TABLE model ADD COLUMN node_id TEXT REFERENCES node(id);   -- где сейчас запущена (1 узел на модель в 1.0)
 
--- Каталог: локально собранный образ прототипа, на котором работает ornith-1.5 (контракт Flowboard).
+-- Каталог: локально собранный образ прототипа, на котором работает ornith-1.5 (контракт клиента).
 INSERT OR IGNORE INTO environment (id, key, engine, version, channel, status, image, source, build_ref, compat)
 VALUES ('env-vllm-0.29-gb10', 'vllm:0.29-gb10', 'vllm', '0.29-gb10', 'stable', 'created',
         'dgx-kit/vllm:0.29-gb10', 'build', 'dgx-kit-main (FlashInfer 0.7.0, GB10)',

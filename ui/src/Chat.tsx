@@ -44,7 +44,7 @@ export function ChatPage({ user, onAuthLost, modelId, onModel }: {
   return (
     <div className="panel">
       <h2 className="row" style={{ justifyContent: "space-between" }}>
-        <span>{tr("Чат")} <span className="hint">{tr("проверка запущенной модели — напрямую в движок или через шлюз, как Flowboard; история только в браузере")}</span></span>
+        <span>{tr("Чат")} <span className="hint">{tr("проверка запущенной модели — напрямую в движок или через шлюз, как внешние клиенты; история только в браузере")}</span></span>
         {serving.length > 0 && <span className="row">
           <button className={`btn${compare ? " on-toggle" : ""}`} aria-pressed={compare} disabled={busy}
             title={tr("Один вопрос — два ответа рядом: две модели или одна напрямую и через шлюз")} onClick={() => setCompare(!compare)}>{tr("⇄ Сравнить")}</button>
@@ -214,8 +214,8 @@ const Chat = forwardRef<ChatHandle, { m: Model; published?: string; web: boolean
       </div>
       <div className="chat-log" ref={box}>
         {!turns.length && (via === "engine"
-          ? <div className="dim small">{tr("Запрос идёт прямо в движок модели")} <code>{m.name}</code> {tr("на порту")} {m.serving_port}{tr(", мимо шлюза: Flowboard и ключи шлюза не затрагиваются, в журнал запросов не попадает.")}</div>
-          : <div className="dim small">{tr("Запрос идёт через шлюз :4000 по имени")} <code>{published}</code> {tr("— так же, как ходит Flowboard (ключ шлюза остаётся на сервере). Попадает в журнал запросов и метрики шлюза.")}</div>)}
+          ? <div className="dim small">{tr("Запрос идёт прямо в движок модели")} <code>{m.name}</code> {tr("на порту")} {m.serving_port}{tr(", мимо шлюза: внешние клиенты и ключи шлюза не затрагиваются, в журнал запросов не попадает.")}</div>
+          : <div className="dim small">{tr("Запрос идёт через шлюз :4000 по имени")} <code>{published}</code> {tr("— так же, как ходят внешние клиенты (ключ шлюза остаётся на сервере). Попадает в журнал запросов и метрики шлюза.")}</div>)}
         {turns.map((t, i) => (
           <div key={i} className={`msg ${t.role}`}>
             {t.role === "assistant" && t.model && <div className="dim small">{t.model}</div>}

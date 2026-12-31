@@ -114,7 +114,7 @@ function GatewayKeys({ onAuthLost }: { onAuthLost: () => void }) {
     : <span className="dim">{tr("бессрочный")}</span>;
   return (
     <div className="panel">
-      <h2>{tr("Ключи шлюза")} <span className="hint">{tr("виртуальные ключи LiteLLM для клиентов :4000 (Flowboard и др.); секрет показывается один раз")}</span></h2>
+      <h2>{tr("Ключи шлюза")} <span className="hint">{tr("виртуальные ключи LiteLLM для клиентов :4000 (приложения, агенты); секрет показывается один раз")}</span></h2>
       {err && <div className="err">{err}</div>}
       {actionErr && <div className="err">{actionErr}</div>}
       {fresh && (

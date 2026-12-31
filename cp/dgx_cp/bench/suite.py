@@ -296,7 +296,7 @@ class Suite:
         return [b for b in (self.plan.base, *self.plan.neighbours) if (EngineClient(b).counters().active or 0) > 0]
 
     def guard(self) -> None:
-        """Защищённой моделью пользуются клиенты (Flowboard): увидели чужой запрос дважды подряд — уходим сразу."""
+        """Защищённой моделью пользуются клиенты: увидели чужой запрос дважды подряд — уходим сразу."""
         def watch() -> None:
             seen = 0
             while True:

@@ -1,7 +1,7 @@
 """Gateway: CP управляет LiteLLM (ADR-001 §9, dev-plan Этап 3).
 
 - Конфиг LiteLLM рендерится из реестра: каждая published-модель в loading/serving → записи model_list под
-  slug-именем gateway_model.name и всеми aliases модели (RT-28: `ornith-1.5` для Flowboard).
+  slug-именем gateway_model.name и всеми aliases модели (RT-28: например `ornith-1.5`).
 - Модели — из config-file; ключ клиента — master key из data_dir/gateway/gateway.env
   (`LITELLM_MASTER_KEY=...`, 0600). Если там же есть `DATABASE_URL`, LiteLLM работает с Postgres (virtual keys,
   UI, журнал); свой Postgres dgx-gateway-db (127.0.0.1:15432, том dgx-gateway-pg) поднимает и наполняет из БД
@@ -110,7 +110,7 @@ def render_config(con: sqlite3.Connection, in_db: bool = False) -> str:
     cooldowns = (setting(con, "gateway_cooldowns", "0") or "0") == "1"
     cfg = {
         "model_list": model_list,
-        # как у прототипа (docs/prototype/flowboard-contract.md §1)
+        # как у прототипа
         # callbacks: журнал запросов (requestlog.py); файл dgx_log.py кладёт Gateway рядом с конфигом
         "litellm_settings": {"drop_params": True, "cache": False, "request_timeout": 1800,
                              "callbacks": ["dgx_log.proxy_handler_instance"]},
@@ -119,7 +119,7 @@ def render_config(con: sqlite3.Connection, in_db: bool = False) -> str:
                              "store_prompts_in_spend_logs": False, "maximum_spend_logs_retention_period": "7d",
                              **({"store_model_in_db": True} if in_db else {})},
         # cooldown роутера выключен: одна ошибка клиента (404 на embeddings у чат-модели, битый запрос) иначе
-        # снимает deployment на 5 с для всех — у модели один deployment, и Flowboard получает 429 «No deployments
+        # снимает deployment на 5 с для всех — у модели один deployment, и клиент получает 429 «No deployments
         # available» (gate6_iron contract, 2026-11-10). Запасные цели маршрутов (order 2+) по-прежнему подменяют
         # остановленные модели: CP убирает их deployment из списка. Вернуть: settings gateway_cooldowns=1.
         "router_settings": {"disable_cooldowns": not cooldowns},

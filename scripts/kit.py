@@ -7,7 +7,7 @@
           и пакет установки с образами движков (release.sh --engine …; --no-release — без него).
 На чистом узле без сети:
     tar -xf <kit>/dgx-spark-manager-*.tar && bash dgx-spark-manager-*/install.sh
-    python3 <kit>/kit.py import --kit <kit> --start [--flowboard-key flowboard]
+    python3 <kit>/kit.py import --kit <kit> --start [--client-key client]
         — веса по тем же путям (домашний каталог подменяется, если пользователь другой), окружения движков из
           загруженных образов (без pull), модели, публикация в шлюзе, старт; ключ шлюза — в файл 0600.
 Только stdlib. Пароль администратора читается из файла и никуда не выводится; ключи на экран не печатаются.
@@ -332,16 +332,16 @@ def do_import(a) -> None:
     for g in man["gateway"]:
         cp.call("POST", "/gateway/models", {"model_id": have[g["model"]]["id"], "name": g["name"]})
         say(f"   шлюз: {g['name']} → {g['model']}")
-    if a.flowboard_key:
-        keyfile = Path(a.dir).expanduser() / f"{a.flowboard_key}.key"
+    if a.client_key:
+        keyfile = Path(a.dir).expanduser() / f"{a.client_key}.key"
         if keyfile.exists():
             say(f"   ключ шлюза: {keyfile} уже есть")
         else:
-            r = cp.call("POST", "/gateway/keys", {"name": a.flowboard_key, "scopes": []})
+            r = cp.call("POST", "/gateway/keys", {"name": a.client_key, "scopes": []})
             fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as fh:
                 fh.write(r["key"] + "\n")
-            say(f"   ключ шлюза «{a.flowboard_key}» записан в {keyfile} (0600) — вставьте его в настройки Flowboard")
+            say(f"   ключ шлюза «{a.client_key}» записан в {keyfile} (0600) — вставьте его в настройки приложения-клиента")
     if not a.start:
         say("OK: модели созданы; запуск — в UI или kit.py import … --start")
         return
@@ -388,7 +388,7 @@ def main() -> None:
     i.add_argument("--cp", default="http://127.0.0.1:8080")
     i.add_argument("--pw-file", default=None, help="войти паролем из файла вместо dgx-cp admin-token")
     i.add_argument("--start", action="store_true")
-    i.add_argument("--flowboard-key", default=None, metavar="NAME", help="создать ключ шлюза NAME → <dir>/NAME.key")
+    i.add_argument("--client-key", default=None, metavar="NAME", help="создать ключ шлюза NAME → <dir>/NAME.key")
     a = ap.parse_args()
     if a.cmd == "export":
         export(a)

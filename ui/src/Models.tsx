@@ -483,7 +483,7 @@ function GatewayPanel({ m, gw, canEdit, onChanged }: { m: Model; gw?: GatewayMod
           <button className="btn" onClick={() => setMode("")}>{tr("Отмена")}</button>
         </div>
       )}
-      {mode && <div className="dim small" style={{ marginTop: 4 }}>{tr("Изменение перезапускает шлюз (несколько секунд): текущие запросы ко всем моделям, включая Flowboard, прервутся. Старое имя сразу перестанет работать — поменяйте его у клиентов.")}</div>}
+      {mode && <div className="dim small" style={{ marginTop: 4 }}>{tr("Изменение перезапускает шлюз (несколько секунд): текущие запросы ко всем моделям прервутся. Старое имя сразу перестанет работать — поменяйте его у клиентов.")}</div>}
       {err && <div className="err small">{err}</div>}
     </div>
   );
@@ -564,7 +564,7 @@ export function Models({ user, onAuthLost, onChat }: { user: User; onAuthLost: (
                         : <button className="btn primary" onClick={() => act(() => api.startModel(m.id))}>{tr("Запустить")}</button>}
                       {m.status === "serving" && (
                         <button className="btn" title={tr("stop → start на том же узле и порту; изменения конфигурации применятся")}
-                          onClick={() => (!m.protected || window.confirm(tr("{0} защищена (Flowboard). Перезапустить? Клиенты увидят ошибки на время загрузки.", m.name)))
+                          onClick={() => (!m.protected || window.confirm(tr("{0} защищена: её используют клиенты шлюза. Перезапустить? Клиенты увидят ошибки на время загрузки.", m.name)))
                             && act(() => api.restartModel(m.id))}>{tr("Перезапустить")}</button>
                       )}
                       {!ACTIVE.includes(m.status) && (

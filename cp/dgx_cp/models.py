@@ -644,7 +644,7 @@ def memory_limit(con: sqlite3.Connection, m: sqlite3.Row, budget: int) -> int:
     """cgroup-лимит контейнера модели: бюджет × engine_memory_limit_pct_{engine}% + 2 GiB. Без лимита перерасход
     (неверный размер весов, mmap-файлы больше памяти) не убивает модель, а вешает весь узел: страницы mmap earlyoom
     считает доступными, и узел уходит в thrashing (2026-11-14, spark-2). С лимитом page cache модели тоже в её cgroup.
-    Защищённые модели (Flowboard) — без лимита; vLLM по умолчанию без лимита (его память — в KV-бюджете)."""
+    Защищённые модели — без лимита; vLLM по умолчанию без лимита (его память — в KV-бюджете)."""
     engine = engine_of(m["env_key"])
     pct = float(setting(con, f"engine_memory_limit_pct_{engine}", MEMORY_LIMIT_PCT_DEFAULT.get(engine, "0")) or 0)
     if m["protected"] or pct <= 0 or budget <= 0:

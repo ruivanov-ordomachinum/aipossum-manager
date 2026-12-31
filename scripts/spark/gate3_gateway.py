@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Гейт Этапа 3 (до cutover): контракт Flowboard против шлюза новой системы на тестовом порту и, для сравнения,
+"""Гейт Этапа 3 (до cutover): контракт клиента против шлюза новой системы на тестовом порту и, для сравнения,
 против прототипа на :4000. Прототип не меняется: к нему идут только обычные запросы клиента.
 
 Предусловия: гейт 2 пройден (модель ornith-gate есть), стенд выложен со шлюзом:
@@ -7,7 +7,7 @@
 Запуск из ~/dgx-stage1:  python3 scripts/spark/gate3_gateway.py [--port 14000] [--keep] [--no-compare]
 
 Ключ берётся из data/gateway/gateway.env (тот же master key, что у прототипа) и не печатается.
-Контракт (docs/prototype/flowboard-contract.md §2): GET /v1/models с Bearer → 200 и есть ornith-1.5;
+Контракт: GET /v1/models с Bearer → 200 и есть ornith-1.5;
 chat/completions с tools (без стрима и стрим), reasoning; чужой ключ → 401.
 """
 
@@ -96,8 +96,8 @@ def main():
     ap.add_argument("--name", default="ornith-gate")
     ap.add_argument("--keep", action="store_true", help="не останавливать модель в конце")
     ap.add_argument("--no-compare", action="store_true", help="не ходить в прототип :4000")
-    ap.add_argument("--client-key-file", help="ключ клиента (virtual key Flowboard) — контракт гоняется и с ним;"
-                    " Flowboard ходит не с master key (инцидент 2026-11-08)")
+    ap.add_argument("--client-key-file", help="ключ клиента (virtual key) — контракт гоняется и с ним;"
+                    " клиенты ходят не с master key (инцидент 2026-11-08)")
     a = ap.parse_args()
     base, key, tok = f"http://127.0.0.1:{a.port}", master_key(), login()
 
@@ -146,7 +146,7 @@ def main():
         new["tool_calls"] = new["tool_calls"] and cl["tool_calls"]
         new["models"] = new["models"] and cl["models"]
     else:
-        print("WARN: ключ клиента не проверен (--client-key-file) — Flowboard ходит с virtual key, нужен DATABASE_URL")
+        print("WARN: ключ клиента не проверен (--client-key-file) — клиенты ходят с virtual key, нужен DATABASE_URL")
     # LiteLLM без БД отвечает на чужой ключ 400 (не 401): главное — отказ, и такой же, как у прототипа
     ok = new["models"] and new["tool_calls"] and new["stream"]["chunks"] > 0 and bad is not None and 400 <= bad < 500
     if not a.no_compare:
@@ -164,7 +164,7 @@ def main():
         call("POST", f"/models/{mid}/stop", tok)
         wait(lambda: call("GET", f"/models/{mid}", tok)["status"] == "stopped", 120, 3, "stopped")
         print("модель остановлена")
-    print("OK: контракт Flowboard на новом шлюзе пройден" if ok else "FAIL: см. строки выше")
+    print("OK: контракт клиента на новом шлюзе пройден" if ok else "FAIL: см. строки выше")
     return 0 if ok else 1
 
 

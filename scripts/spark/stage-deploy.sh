@@ -50,7 +50,7 @@ export PIP_DISABLE_PIP_VERSION_CHECK=1
 .venv/bin/pip install -q --require-hashes -r cp/requirements.lock   # версии и хэши из замка (cp/uv.lock → uv export)
 .venv/bin/pip install -q --no-deps -e ./cp
 mkdir -p data
-# порт шлюза: явный DGX_GATEWAY_PORT, иначе прежний из cp.env (после cutover — 4000, чтобы редеплой не ронял Flowboard)
+# порт шлюза: явный DGX_GATEWAY_PORT, иначе прежний из cp.env (после cutover — 4000, чтобы редеплой не ронял клиентов)
 GW_PORT=${DGX_GATEWAY_PORT:-$(gateway_port)}
 [ "$GW_PORT" = 4000 ] && [ -z "${DGX_GATEWAY_PORT:-}" ] && export DGX_CUTOVER=1
 DGX_GATEWAY_PORT=$GW_PORT

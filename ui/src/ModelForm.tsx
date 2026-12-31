@@ -642,7 +642,7 @@ export function ModelForm({ engines, nodes, model, onDone, onCancel, onAuthLost,
 
           {!comfy && <details className="fsec-d" open={SAMPLING.some(([k]) => String(f[k]).trim() !== "") || !!f.sReason}>
             <summary>{tr("Параметры генерации по умолчанию")}</summary>
-            <div className="dim small" style={{ marginTop: 6 }}>{tr("Применяются, когда клиент (Flowboard, чат) не прислал параметр сам; пусто — как в generation_config.json модели.")}
+            <div className="dim small" style={{ marginTop: 6 }}>{tr("Применяются, когда клиент (приложение, чат) не прислал параметр сам; пусто — как в generation_config.json модели.")}
               {llama ? " llama-server: --temp, --top-p, --top-k, --min-p, --repeat-penalty, --n-predict." : tr(" CP передаёт их vLLM как --override-generation-config, уровень рассуждений — --default-chat-template-kwargs.")} {tr("Меняются при перезапуске модели.")}</div>
             <div className="grid" style={{ marginTop: 8 }}>
               {SAMPLING.map(([k, , label, ph]) => <label key={k}>{label}<input {...inp(k)} placeholder={ph} /></label>)}

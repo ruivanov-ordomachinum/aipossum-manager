@@ -406,7 +406,7 @@ def _sse(obj: dict) -> bytes:
 def chat(model_id: str, body: ChatRequest, request: Request, p: Principal = require("operator")) -> StreamingResponse:
     """Тестовый чат в UI, ответ — поток SSE как есть (OpenAI chat.completions, stream).
     via=engine: прямо в движок модели (адрес её узла, nodeaddr.engine_base), ключ не нужен.
-    via=gateway: через шлюз по имени публикации, как ходит Flowboard; master key CP берёт из gateway.env в память
+    via=gateway: через шлюз по имени публикации, как ходят клиенты; master key CP берёт из gateway.env в память
     и в браузер не отдаёт. Запрос через шлюз попадает в журнал запросов."""
     con = request.app.state.db
     m = get_model(con, model_id)

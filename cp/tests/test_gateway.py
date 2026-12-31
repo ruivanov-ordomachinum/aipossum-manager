@@ -207,13 +207,13 @@ def test_gateway_keys(admin, app, tmp_path, caplog):
     cfg.env_file.write_text("LITELLM_MASTER_KEY=k1\nDATABASE_URL=postgresql://x\n")
     m = _create(admin).json()
     admin.post("/api/v1/gateway/models", json={"model_id": m["id"], "name": "ornith"})
-    api.generate_key("flowboard", [], {})                                       # заведён в UI LiteLLM — тоже виден
+    api.generate_key("client-app", [], {})                                       # заведён в UI LiteLLM — тоже виден
     assert admin.post("/api/v1/gateway/keys", json={"name": "ci", "scopes": ["nope"]}).status_code == 400
-    assert admin.post("/api/v1/gateway/keys", json={"name": "flowboard"}).status_code == 409
+    assert admin.post("/api/v1/gateway/keys", json={"name": "client-app"}).status_code == 409
     r = admin.post("/api/v1/gateway/keys", json={"name": "ci", "scopes": ["ornith"]})
     assert r.status_code == 201 and r.json()["key"] == "sk-secret-2" and r.json()["scopes"] == ["ornith"]
     keys = admin.get("/api/v1/gateway/keys").json()
-    assert [k["name"] for k in keys] == ["ci", "flowboard"] and "sk-secret" not in json.dumps(keys)
+    assert [k["name"] for k in keys] == ["ci", "client-app"] and "sk-secret" not in json.dumps(keys)
     assert keys[0]["created_by"] == "admin" and keys[0]["hint"] == "sk-...0002"
 
     rot = admin.post(f"/api/v1/gateway/keys/{keys[0]['id']}/rotate")
@@ -223,7 +223,7 @@ def test_gateway_keys(admin, app, tmp_path, caplog):
     assert admin.post(f"/api/v1/gateway/keys/{keys['ci (старый)']['id']}/rotate").status_code == 409
     assert admin.delete(f"/api/v1/gateway/keys/{keys['ci (старый)']['id']}").status_code == 204
     assert admin.delete("/api/v1/gateway/keys/ghost").status_code == 404
-    assert sorted(k["name"] for k in admin.get("/api/v1/gateway/keys").json()) == ["ci", "flowboard"]
+    assert sorted(k["name"] for k in admin.get("/api/v1/gateway/keys").json()) == ["ci", "client-app"]
     assert "sk-secret" not in caplog.text
 
 

@@ -418,7 +418,7 @@ components:
           type: array
           maxItems: 16
           items: {$ref: '#/components/schemas/Mount'}
-          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт Flowboard); source только под settings.mount_allowed_roots"
+          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт клиента); source только под settings.mount_allowed_roots"
         env:
           type: object
           maxProperties: 32
@@ -461,7 +461,7 @@ components:
           type: array
           maxItems: 16
           items: {$ref: '#/components/schemas/Mount'}
-          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт Flowboard); source только под settings.mount_allowed_roots"
+          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт клиента); source только под settings.mount_allowed_roots"
         env:
           type: object
           maxProperties: 32
@@ -496,7 +496,7 @@ components:
           type: array
           maxItems: 16
           items: {$ref: '#/components/schemas/Mount'}
-          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт Flowboard); source только под settings.mount_allowed_roots"
+          description: "доп. bind-mount в контейнер движка (патчи, кэши; контракт клиента); source только под settings.mount_allowed_roots"
         env:
           type: object
           maxProperties: 32

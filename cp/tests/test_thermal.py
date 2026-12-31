@@ -31,7 +31,7 @@ def test_thresholds_follow_rules(app):
 def test_levels_and_shed(admin, app):
     con = app.state.db
     _node(con)
-    keep = _create(admin, name="flowboard").json()["id"]
+    keep = _create(admin, name="client-app").json()["id"]
     drop = _create(admin, name="extra", aliases=[]).json()["id"]
     admin.patch(f"/api/v1/models/{keep}", json={"protected": True})
     _run(con, keep)

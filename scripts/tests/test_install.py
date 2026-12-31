@@ -306,7 +306,7 @@ class Install(unittest.TestCase):
         (self.dir / ".aipossum-install").unlink()
         out = self.sh()
         self.assertIn("перенесено в cp.local.env: DGX_LOG_FORMAT DGX_PROMETHEUS_RETENTION", out)
-        self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "0.0.0.0")       # Flowboard не отвалился
+        self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "0.0.0.0")       # клиенты из LAN не отвалились
         local = self.conf("cp.local.env")
         self.assertEqual(local, {"DGX_LOG_FORMAT": "text", "DGX_PROMETHEUS_RETENTION": "7d"})
         # адрес, закрытый вручную, обновление не открывает; свой файл не меняется и действует

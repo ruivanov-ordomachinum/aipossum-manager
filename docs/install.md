@@ -195,13 +195,13 @@ python3 scripts/kit.py export --out /media/$USER/SSD/dgx-kit --models ornith-gat
 
 ```bash
 tar -xf /media/$USER/SSD/dgx-kit/dgx-spark-manager-*.tar && bash dgx-spark-manager-*/install.sh --lan
-python3 /media/$USER/SSD/dgx-kit/kit.py import --start --flowboard-key flowboard
+python3 /media/$USER/SSD/dgx-kit/kit.py import --start --client-key client
 ```
 
 import сверяет размеры (`kit.py verify`), кладёт файлы по тем же путям (другой пользователь — `/home/rend` в путях и
 settings заменяется на его домашний каталог), регистрирует окружения из загруженных образов (без pull), создаёт модели
 (vLLM — с `HF_HUB_OFFLINE=1`), публикует их в шлюзе под прежними именами, запускает по одной и создаёт ключ шлюза в
-`~/dgx/flowboard.key` (0600) — его вставляют в Flowboard. Адрес шлюза — IP узла в сети стенда, порт 4000
+`~/dgx/client.key` (0600) — его вставляют в приложение-клиент. Адрес шлюза — IP узла в сети стенда, порт 4000
 (установка — с `--lan`: без него шлюз слушает только 127.0.0.1).
 
 **Узел кластера → самостоятельный (вручную, до режима в UI).** Веса уже лежат на узле, копировать нечего:

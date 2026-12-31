@@ -26,7 +26,7 @@ scp scripts/spark/vllm_smoke.sh user@192.168.1.10:/tmp/ && ssh user@192.168.1.10
 | Гейт | Команда на Spark (из `~/dgx-stage1`) |
 |---|---|
 | 2 — ornith-1.5 через CP/агента | `python3 scripts/spark/gate2_ornith.py` |
-| 3 — контракт Flowboard через шлюз CP | `DGX_GATEWAY_PORT=14000 bash ~/stage-deploy.sh ~/stage.tar`, затем `python3 scripts/spark/gate3_gateway.py` |
+| 3 — контракт клиента через шлюз CP | `DGX_GATEWAY_PORT=14000 bash ~/stage-deploy.sh ~/stage.tar`, затем `python3 scripts/spark/gate3_gateway.py` |
 | Автозапуск после перезагрузки | `bash scripts/spark/install-services.sh` (systemd user: dgx-cp, dgx-agent) |
 | Cutover / откат | `bash scripts/spark/cutover.sh check`, затем `cutover`; откат — `rollback` |
 
@@ -38,7 +38,7 @@ scp scripts/spark/vllm_smoke.sh user@192.168.1.10:/tmp/ && ssh user@192.168.1.10
 
 `bash scripts/spark/gateway-models-db.sh on` — модели хранятся в БД LiteLLM и заводятся CP через admin API:
 публикация, переименование, псевдонимы и запуск/остановка моделей больше не перезапускают dgx-gateway.
-Само включение (и `off`) — один рестарт шлюза (~10–30 с без :4000), делать, когда Flowboard простаивает.
+Само включение (и `off`) — один рестарт шлюза (~10–30 с без :4000), делать, когда клиенты шлюза простаивают.
 `status` — текущий режим и список моделей шлюза (db/config, «(CP)» — заведена CP).
 
 ## Поиск в интернете для чата UI
@@ -46,7 +46,7 @@ scp scripts/spark/vllm_smoke.sh user@192.168.1.10:/tmp/ && ssh user@192.168.1.10
 `bash scripts/spark/searxng.sh up` — свой SearXNG в контейнере `dgx-searxng` (только 127.0.0.1:18888, без ключей).
 В чате галочка «поиск в интернете»: модель получает инструмент web_search, искать ходит CP; открывать ссылки
 модель не может. Нужна модель с вызовом инструментов (`--enable-auto-tool-choice --tool-call-parser …`).
-`status` — пробный запрос, `down` — удалить контейнер. Flowboard и шлюз не затрагиваются.
+`status` — пробный запрос, `down` — удалить контейнер. Клиенты и шлюз не затрагиваются.
 
 ## Новый vLLM одной командой (`vllm-update.py`)
 

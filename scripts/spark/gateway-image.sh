@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Смена образа шлюза LiteLLM (:4000, Flowboard) с проверкой до переключения и откатом. Из ~/dgx-stage1:
+# Смена образа шлюза LiteLLM (:4000) с проверкой до переключения и откатом. Из ~/dgx-stage1:
 #   bash scripts/spark/gateway-image.sh status
 #   (установка install.sh, напр. spark-2: DGX_STAGE_DIR=~/dgx DGX_SUFFIX=-kit bash ~/dgx/scripts/spark/gateway-image.sh …)
 #   bash scripts/spark/gateway-image.sh test   ghcr.io/berriai/litellm:v1.110.2   — без влияния на :4000
@@ -169,7 +169,7 @@ switch() {
   check "/v1/models: $(models "$LIVE" "$mh" || echo ошибка)" ok
   smoke "$LIVE" "$mh"
   rm -rf "$WORK"
-  [ $FAILS = 0 ] && echo "ИТОГ: шлюз на $img. Проверьте Flowboard; откат — rollback" \
+  [ $FAILS = 0 ] && echo "ИТОГ: шлюз на $img. Проверьте приложения-клиенты; откат — rollback" \
                  || echo "ИТОГ: $FAILS проблем — рекомендуется rollback"
 }
 

@@ -3,7 +3,7 @@
 #   Python — пакеты с HIGH/CRITICAL, не связанные с ядром vLLM. Сам vllm и torch не меняются.
 # Сборка на Spark:  docker build -t dgx-kit/vllm:0.29-gb10.1 docker/vllm-gb10-sec
 #   (другая база: --build-arg BASE=…). Затем окружение vllm:0.29-gb10.1 (источник build) и прогон бенчмарка
-#   ornith-gate на нём до переключения Flowboard.
+#   ornith-gate на нём до переключения клиентов.
 ARG BASE=dgx-kit/vllm:0.29-gb10
 FROM ${BASE}
 # пакеты образа стоят системно (dist-packages, как поставил базовый образ) — PEP 668 обходим так же

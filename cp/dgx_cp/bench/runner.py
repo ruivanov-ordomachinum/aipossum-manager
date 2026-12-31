@@ -36,7 +36,7 @@ ALL_TESTS = ("decode", "complex", "hardcore", "conc", "curve", "prefill", "stall
 # по умолчанию — быстрый набор; hardcore и наборы на качество (GSM8K, MMLU-Pro, IFEval) — по десятку минут и больше
 DEFAULT_TESTS = ("decode", "complex", "conc", "prefill", "stall", "needle", "tools", "sanity")
 SANDBOX_IMAGE = "python:3.12-slim"
-LOAD_TESTS = ("conc", "curve", "stall", "hardcore")   # нагрузка и долгие прогоны — не на защищённых моделях (Flowboard)
+LOAD_TESTS = ("conc", "curve", "stall", "hardcore")   # нагрузка и долгие прогоны — не на защищённых моделях
 QUIET_MS = 5 * 60_000                        # защищённую модель — только если запросов не было столько времени
 
 
@@ -158,7 +158,7 @@ class BenchRunner:
         return run_id
 
     def _check_protected(self, m: sqlite3.Row, tests: list[str], force: bool, confirmed: bool) -> None:
-        """Защищённая модель обслуживает клиентов (Flowboard): только явным подтверждением, без нагрузочных тестов,
+        """Защищённая модель обслуживает клиентов: только явным подтверждением, без нагрузочных тестов,
         только в тишине; suite.py с yield_to_clients сам прерывается при первом чужом запросе."""
         if not confirmed:
             raise ApiError("conflict", "модель защищена (её используют клиенты шлюза) — нужен confirm_protected",
