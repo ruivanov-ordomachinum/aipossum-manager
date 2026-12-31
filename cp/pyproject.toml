@@ -9,7 +9,7 @@ dependencies = [
   "pydantic==2.*",
   "argon2-cffi>=23,<26",
   "pyjwt==2.*",
-  "cryptography>=49,<51",
+  "cryptography>=49,<52",
   "grpcio>=1.85.1,<2",
   "protobuf>=7.35.1,<8",
   # fastapi 0.165 зовёт _logs.get_logger(name, version, url, schema_url=…) — в opentelemetry-api 1.46 сигнатура другая:
