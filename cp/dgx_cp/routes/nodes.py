@@ -56,6 +56,31 @@ def telemetry_out(t) -> dict | None:
     })
 
 
+def agent_update_out(con: sqlite3.Connection, r: sqlite3.Row, hub, binary) -> dict | None:
+    """Обновление агента узла: есть ли на CP другая версия, умеет ли агент её принять, идущая или неудавшаяся операция."""
+    info = binary.info()
+    if info is None or not r["agent_version"] or info.version == r["agent_version"]:
+        return None
+    can, note = hub.self_update(r["id"]) or (False, "узел не на связи")
+    out: dict = {"version": info.version, "can": can,
+                 "note": note or None}          # can=false без note — старый агент, который такой команды не знает
+    op = con.execute("SELECT * FROM operation WHERE kind='agent_update' AND json_extract(payload,'$.node_id')=?"
+                     " ORDER BY created_at_ms DESC, rowid DESC LIMIT 1", (r["id"],)).fetchone()
+    if op and op["status"] in ("queued", "running"):
+        res = json.loads(op["result"]) if op["result"] else {}
+        out["running"] = {"operation_id": op["id"], "message": res.get("message"),
+                          "progress_pct": res.get("progress_pct", 0)}
+    elif op and op["status"] == "failed" and json.loads(op["payload"])["to"] == info.version:
+        out["error"] = (op["error"] or "").removeprefix("unprocessable: ")
+    return compact(out)
+
+
+def _node(request: Request, con: sqlite3.Connection, r: sqlite3.Row, cp_node_id: str | None) -> dict:
+    st = request.app.state
+    return compact({**node_out(r, cp_node_id, st.hub.telemetry),
+                    "agent_update": agent_update_out(con, r, st.hub, st.agent_binary)})
+
+
 def node_out(r: sqlite3.Row, cp_node_id: str | None, telemetry: dict | None = None) -> dict:
     return compact({
         "id": r["id"], "name": r["name"], "address": r["address"], "status": r["status"],
@@ -79,8 +104,7 @@ def _get_node(con: sqlite3.Connection, node_id: str) -> sqlite3.Row:
 def list_nodes(request: Request, _: Principal = require("viewer")) -> list[dict]:
     con = db(request)
     cp = setting(con, "cp_node_id")
-    tel = request.app.state.hub.telemetry
-    return [node_out(r, cp, tel) for r in con.execute("SELECT * FROM node WHERE revoked=0 ORDER BY name")]
+    return [_node(request, con, r, cp) for r in con.execute("SELECT * FROM node WHERE revoked=0 ORDER BY name")]
 
 
 @router.post("/nodes", status_code=201)
@@ -117,6 +141,38 @@ def repair_node(node_id: str, request: Request, _: Principal = require("admin"))
     return {"node_id": node_id, "pairing_code": code, "expires_ms": expires}
 
 
+@router.post("/nodes/{node_id}/agent/update", status_code=202)
+def update_agent(node_id: str, request: Request, p: Principal = require("admin")) -> dict:
+    """Отправить узлу версию агента, которая стоит рядом с CP. Агент проверяет её, перезапускается и, если новая
+    версия за минуту не вышла на связь, возвращает прежнюю. Модели на узле не останавливаются."""
+    con, st = db(request), request.app.state
+    r = _get_node(con, node_id)
+    info = st.agent_binary.info()
+    if info is None:
+        raise ApiError("unavailable", "рядом с менеджером нет файла агента (agent/dist/dgx-agent)")
+    if info.version == r["agent_version"]:
+        raise ApiError("conflict", "на узле уже эта версия агента", {"version": info.version})
+    can = st.hub.self_update(node_id)
+    if can is None:
+        raise ApiError("conflict", "узел не на связи")
+    if not can[0]:
+        raise ApiError("conflict", "агент не может обновить себя: " + (can[1] or "эта версия агента ещё не умеет — "
+                       "обновите её один раз вручную"))
+    with tx(con):
+        # короткие команды (logs, net, weights_scan) не мешают: CP повторит их после переподключения
+        busy = con.execute("SELECT kind FROM operation WHERE status IN ('queued','running')"
+                           " AND kind NOT IN ('logs','net','weights_scan')"
+                           " AND json_extract(payload,'$.node_id')=? LIMIT 1", (node_id,)).fetchone()
+        if busy:
+            raise ApiError("conflict", "агент уже обновляется" if busy["kind"] == "agent_update" else
+                           "на узле идёт другая операция (запуск модели, загрузка, установка движка) — дождитесь её конца",
+                           {"kind": busy["kind"]})
+        oid = st.dispatcher.submit("agent_update", node_id, {"from": r["agent_version"], "to": info.version,
+                                                             "sha256": info.sha256, "size": info.size, "by": p.username})
+    st.dispatcher.flush(node_id, oid)
+    return get_op(con, oid)
+
+
 @router.post("/pair", status_code=201)
 def pair(body: PairRequest, request: Request) -> dict:
     st = request.app.state
@@ -148,7 +204,7 @@ def pair(body: PairRequest, request: Request) -> dict:
 @router.get("/nodes/{node_id}")
 def get_node(node_id: str, request: Request, _: Principal = require("viewer")) -> dict:
     con = db(request)
-    return node_out(_get_node(con, node_id), setting(con, "cp_node_id"), request.app.state.hub.telemetry)
+    return _node(request, con, _get_node(con, node_id), setting(con, "cp_node_id"))
 
 
 def prometheus(request: Request) -> str:

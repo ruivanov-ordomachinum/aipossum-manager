@@ -25,6 +25,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	NodeChannel_Connect_FullMethodName          = "/dgx.v1.NodeChannel/Connect"
 	NodeChannel_RotateCredential_FullMethodName = "/dgx.v1.NodeChannel/RotateCredential"
+	NodeChannel_FetchAgent_FullMethodName       = "/dgx.v1.NodeChannel/FetchAgent"
 )
 
 // NodeChannelClient is the client API for NodeChannel service.
@@ -38,6 +39,8 @@ type NodeChannelClient interface {
 	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentMessage, ControlMessage], error)
 	// Продление leaf на 80% TTL (2880 с из 3600 с, ADR-000 B3).
 	RotateCredential(ctx context.Context, in *RotateCredentialRequest, opts ...grpc.CallOption) (*RotateCredentialResponse, error)
+	// Новый бинарник агента (AGENT_UPDATE): по тому же mTLS-соединению, без отдельной ссылки и токена.
+	FetchAgent(ctx context.Context, in *FetchAgentRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AgentChunk], error)
 }
 
 type nodeChannelClient struct {
@@ -71,6 +74,25 @@ func (c *nodeChannelClient) RotateCredential(ctx context.Context, in *RotateCred
 	return out, nil
 }
 
+func (c *nodeChannelClient) FetchAgent(ctx context.Context, in *FetchAgentRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AgentChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NodeChannel_ServiceDesc.Streams[1], NodeChannel_FetchAgent_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FetchAgentRequest, AgentChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NodeChannel_FetchAgentClient = grpc.ServerStreamingClient[AgentChunk]
+
 // NodeChannelServer is the server API for NodeChannel service.
 // All implementations must embed UnimplementedNodeChannelServer
 // for forward compatibility.
@@ -82,6 +104,8 @@ type NodeChannelServer interface {
 	Connect(grpc.BidiStreamingServer[AgentMessage, ControlMessage]) error
 	// Продление leaf на 80% TTL (2880 с из 3600 с, ADR-000 B3).
 	RotateCredential(context.Context, *RotateCredentialRequest) (*RotateCredentialResponse, error)
+	// Новый бинарник агента (AGENT_UPDATE): по тому же mTLS-соединению, без отдельной ссылки и токена.
+	FetchAgent(*FetchAgentRequest, grpc.ServerStreamingServer[AgentChunk]) error
 	mustEmbedUnimplementedNodeChannelServer()
 }
 
@@ -97,6 +121,9 @@ func (UnimplementedNodeChannelServer) Connect(grpc.BidiStreamingServer[AgentMess
 }
 func (UnimplementedNodeChannelServer) RotateCredential(context.Context, *RotateCredentialRequest) (*RotateCredentialResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RotateCredential not implemented")
+}
+func (UnimplementedNodeChannelServer) FetchAgent(*FetchAgentRequest, grpc.ServerStreamingServer[AgentChunk]) error {
+	return status.Errorf(codes.Unimplemented, "method FetchAgent not implemented")
 }
 func (UnimplementedNodeChannelServer) mustEmbedUnimplementedNodeChannelServer() {}
 func (UnimplementedNodeChannelServer) testEmbeddedByValue()                     {}
@@ -144,6 +171,17 @@ func _NodeChannel_RotateCredential_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeChannel_FetchAgent_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(FetchAgentRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NodeChannelServer).FetchAgent(m, &grpc.GenericServerStream[FetchAgentRequest, AgentChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NodeChannel_FetchAgentServer = grpc.ServerStreamingServer[AgentChunk]
+
 // NodeChannel_ServiceDesc is the grpc.ServiceDesc for NodeChannel service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -162,6 +200,11 @@ var NodeChannel_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _NodeChannel_Connect_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "FetchAgent",
+			Handler:       _NodeChannel_FetchAgent_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "agent.proto",

@@ -26,7 +26,8 @@ log = logging.getLogger("dgx_cp.commands")
 _OPS = {"start": pb.Command.START_MODEL, "stop": pb.Command.STOP_MODEL, "drain": pb.Command.DRAIN,
         "env_install": pb.Command.ENV_INSTALL, "env_remove": pb.Command.ENV_REMOVE,
         "weights_scan": pb.Command.WEIGHTS_SCAN, "weights_fetch": pb.Command.WEIGHTS_FETCH,
-        "weights_delete": pb.Command.WEIGHTS_DELETE, "logs": pb.Command.MODEL_LOGS, "net": pb.Command.NET}
+        "weights_delete": pb.Command.WEIGHTS_DELETE, "logs": pb.Command.MODEL_LOGS, "net": pb.Command.NET,
+        "agent_update": pb.Command.AGENT_UPDATE}
 NET_FIELDS = ("action", "device", "ssid", "method", "address", "gateway", "dns", "rollback_s", "checkpoint", "force",
               "client_ip")
 
@@ -68,6 +69,8 @@ class Dispatcher:
                                    f"?t={self.image_links.issue(p['image'])}")
         elif op["kind"] == "net":
             c.net.CopyFrom(pb.NetOp(**{k: p[k] for k in NET_FIELDS if k in p}, psk=self.net_secrets.get(op["id"], "")))
+        elif op["kind"] == "agent_update":
+            c.update.CopyFrom(pb.AgentUpdateSpec(version=p["to"], sha256=p["sha256"], size_bytes=p["size"]))
         elif op["kind"] == "logs":
             c.log_tail = int(p.get("tail", 500))
         elif op["kind"].startswith("weights_"):

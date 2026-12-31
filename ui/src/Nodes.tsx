@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { agentMismatch, api, ApiError, atLeast, fmtAgo, fmtBytes, type About, type PairingTicket, type User } from "./api";
+import { agentMismatch, api, ApiError, atLeast, fmtAgo, fmtBytes, type About, type Node, type PairingTicket, type User } from "./api";
 import { usePoll } from "./usePoll";
 import { locale, tr } from "./i18n";
 import { NodeNetwork } from "./NodeNetwork";
@@ -33,6 +33,18 @@ export function Nodes({ user, onAuthLost }: { user: User; onAuthLost: () => void
     try {
       setTicket({ ...(await api.repairNode(id)), name: n, repair: true });
       setAdding(false);
+      refresh();
+    } catch (e) {
+      setActionErr(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  async function updateAgent(n: Node) {
+    const to = n.agent_update!.version;
+    if (!window.confirm(tr("Обновить агента на {0} до {1}? Агент перезапустится за несколько секунд, модели продолжат работать. Если новая версия не выйдет на связь за минуту, вернётся прежняя.", n.name, to))) return;
+    setActionErr("");
+    try {
+      await api.updateAgent(n.id);
       refresh();
     } catch (e) {
       setActionErr(e instanceof ApiError ? e.message : String(e));
@@ -81,6 +93,7 @@ export function Nodes({ user, onAuthLost }: { user: User; onAuthLost: () => void
                   {agentMismatch(n.agent_version, about) && (
                     <span className="warn" title={tr("агент собран не из того коммита, что CP ({0}) — обновите агент на узле", about?.commit ?? "")}> ⚠</span>
                   )}
+                  {n.agent_update && <AgentUpdateCell n={n} admin={admin} onUpdate={() => updateAgent(n)} />}
                 </td>
                 <td className="dim">{fmtAgo(n.last_seen_ms)}</td>
                 {admin && <td className="nowrap">
@@ -119,4 +132,22 @@ export function Nodes({ user, onAuthLost }: { user: User; onAuthLost: () => void
       )}
     </>
   );
+}
+
+/** Под версией агента: кнопка обновления, ход, причина неудачи или почему обновить отсюда нельзя. */
+function AgentUpdateCell({ n, admin, onUpdate }: { n: Node; admin: boolean; onUpdate: () => void }) {
+  const u = n.agent_update!;
+  if (u.running) {
+    return <div className="small" role="status">
+      <div className="dim">{tr("обновление до {0}", u.version)}: {tr(u.running.message ?? "ожидание агента")}</div>
+      <div className="bar"><i style={{ width: `${Math.max(3, u.running.progress_pct ?? 0)}%`, background: "var(--warn)" }} /></div>
+    </div>;
+  }
+  return <div className="small">
+    {u.error && <div className="err">{tr("Не обновлён:")} {u.error}</div>}
+    {admin && u.can && <button className="btn" onClick={onUpdate}>{u.error ? tr("Повторить обновление") : tr("Обновить до {0}", u.version)}</button>}
+    {!u.can && n.status !== "offline" && <div className="dim">{u.note
+      ? <>{tr("Есть {0}, но отсюда не обновить:", u.version)} {tr(u.note)}</>
+      : tr("Есть {0}. Эту версию агента нужно один раз обновить вручную, дальше — кнопкой здесь.", u.version)}</div>}
+  </div>;
 }

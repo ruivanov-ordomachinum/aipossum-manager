@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -18,14 +19,16 @@ import (
 	"github.com/dgx-kit/agent/internal/netcfg"
 	"github.com/dgx-kit/agent/internal/pair"
 	"github.com/dgx-kit/agent/internal/runtime"
+	"github.com/dgx-kit/agent/internal/selfupdate"
 	"github.com/dgx-kit/agent/internal/state"
 	"github.com/dgx-kit/agent/internal/telemetry"
+	pb "github.com/dgx-kit/agent/proto/dgxv1"
 )
 
 var version = "0.1.0-dev" // -ldflags "-X main.version=..."
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: dgx-agent {join|run|version} [flags]")
+	fmt.Fprintln(os.Stderr, "usage: dgx-agent {join|run|version|update-guard} [flags]")
 	os.Exit(2)
 }
 
@@ -88,11 +91,22 @@ func main() {
 		tel.ManagedBytes = rt.ManagedBytes
 		a := &channel.Agent{Store: st, Config: cfg, Version: version, Telemetry: tel, Runtime: rt, Log: log,
 			Net: netcfg.New(netcfg.TmpDirIn(*dir), cfg.CPGRPC)}
+		upd := selfupdate.New(*dir, version)
+		a.OnClient = func(c pb.NodeChannelClient) {
+			upd.Fetch = func(ctx context.Context, sum string, w io.Writer) error { return channel.FetchAgent(ctx, c, sum, w) }
+		}
+		a.Update = upd
 		if err := a.Run(ctx); err != nil {
 			log.Error("агент остановлен", "err", err)
 			if errors.Is(err, channel.ErrRejected) {
 				os.Exit(ExitRejected) // юнит: RestartPreventExitStatus — отозванный узел не долбит CP рестартами
 			}
+			os.Exit(1)
+		}
+	case "update-guard": // запускает сам агент при обновлении (internal/selfupdate), не человек
+		_ = fs.Parse(os.Args[2:])
+		if err := selfupdate.Guard(*dir, func(f string, v ...any) { log.Info(fmt.Sprintf(f, v...)) }); err != nil {
+			log.Error("обновление агента", "err", err)
 			os.Exit(1)
 		}
 	case "version":

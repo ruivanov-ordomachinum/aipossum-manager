@@ -40,8 +40,11 @@ type Agent struct {
 
 	Runtime        Runtime
 	Net            Net           // сеть узла; nil — без управления сетью
+	Update         Updater       // обновление самого агента; nil — без него
 	HeartbeatEvery time.Duration // по умолчанию 5 с
 	RotateAt       float64       // доля TTL, по умолчанию 0.8
+
+	OnClient func(pb.NodeChannelClient) // канал готов (selfupdate берёт из него FetchAgent)
 
 	exec *executor
 
@@ -140,13 +143,16 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.exec = newExecutor(a.Runtime)
-	a.exec.net = a.Net
+	a.exec.net, a.exec.upd = a.Net, a.Update
 	conn, err := a.dial()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	client := pb.NewNodeChannelClient(conn)
+	if a.OnClient != nil {
+		a.OnClient(client)
+	}
 
 	go a.rotateLoop(ctx, client)
 
@@ -192,6 +198,9 @@ func (a *Agent) session(ctx context.Context, client pb.NodeChannelClient) error 
 	}
 	hello := &pb.Hello{NodeId: a.Config.NodeID, AgentVersion: a.Version, TsMs: time.Now().UnixMilli(),
 		Capabilities: a.Telemetry.Capabilities(ctx), RunningModelIds: a.Runtime.RunningModelIDs(ctx)}
+	if a.Update != nil {
+		hello.SelfUpdate, hello.SelfUpdateNote = a.Update.Can()
+	}
 	// при EOF на Send реальный статус (напр. PERMISSION_DENIED) отдаёт Recv; читателя ещё нет — гонки нет
 	if err := send(&pb.AgentMessage{Msg: &pb.AgentMessage_Hello{Hello: hello}}); err != nil && !errors.Is(err, io.EOF) {
 		return err
@@ -206,6 +215,12 @@ func (a *Agent) session(ctx context.Context, client pb.NodeChannelClient) error 
 	}
 	interval := time.Duration(max(1, min(10, int(w.TelemetryIntervalS)))) * time.Second
 	a.Log.Info("подключён к CP", "cp", a.Config.CPGRPC, "cluster", w.ClusterId, "telemetry_s", interval.Seconds())
+
+	if a.Update != nil {
+		if err := a.Update.Confirm(); err != nil {
+			a.Log.Error("обновление агента: не удалось подтвердить новую версию", "err", err)
+		}
+	}
 
 	errc := make(chan error, 3)
 	// heartbeat и телеметрия — в разных горутинах: nvidia-smi/docker под тяжёлым I/O (проверка sha256 десятков ГБ
@@ -266,6 +281,28 @@ func (a *Agent) session(ctx context.Context, client pb.NodeChannelClient) error 
 		}
 	}()
 	return <-errc
+}
+
+// FetchAgent скачивает бинарник агента с CP по каналу узла (selfupdate).
+func FetchAgent(ctx context.Context, client pb.NodeChannelClient, sha256 string, w io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	st, err := client.FetchAgent(ctx, &pb.FetchAgentRequest{Sha256: sha256})
+	if err != nil {
+		return err
+	}
+	for {
+		c, err := st.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(c.Data); err != nil {
+			return err
+		}
+	}
 }
 
 func (a *Agent) rotateLoop(ctx context.Context, client pb.NodeChannelClient) {

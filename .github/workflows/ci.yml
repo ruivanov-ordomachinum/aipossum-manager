@@ -75,6 +75,12 @@ jobs:
         run: scripts/e2e_stage1.sh
       - name: install.sh — установка, обрыв, обновление, удаление
         run: python scripts/tests/test_install.py
+      - name: обновление агента кнопкой, с возвратом (настоящий пользовательский systemd, как на узле)
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) SYSTEMD=real
+          for _ in $(seq 20); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.5; done
+          python scripts/tests/test_agent_update.py
   ui:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: ui } }

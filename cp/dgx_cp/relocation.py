@@ -39,7 +39,11 @@ class Relocator(threading.Thread):
     def mark_lost(self, now: int) -> list[str]:
         out: list[str] = []
         with tx(self.con):
-            nodes = self.con.execute("SELECT id, name, last_seen_ms FROM node WHERE status='offline'").fetchall()
+            nodes = self.con.execute("SELECT id, name, last_seen_ms FROM node WHERE status='offline'"
+                                     # агент перезапускается на новую версию (или возвращается на прежнюю): модели на
+                                     # узле работают, переносить их не надо. Операция живёт не дольше 3 минут
+                                     " AND id NOT IN (SELECT json_extract(payload,'$.node_id') FROM operation"
+                                     " WHERE kind='agent_update' AND status IN ('queued','running'))").fetchall()
             for n in nodes:
                 seen = n["last_seen_ms"] or 0
                 if seen < self.started_ms and now - self.started_ms < self.grace_ms:

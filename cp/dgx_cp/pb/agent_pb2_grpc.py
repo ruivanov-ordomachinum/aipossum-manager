@@ -47,6 +47,11 @@ class NodeChannelStub:
                 request_serializer=agent__pb2.RotateCredentialRequest.SerializeToString,
                 response_deserializer=agent__pb2.RotateCredentialResponse.FromString,
                 _registered_method=True)
+        self.FetchAgent = channel.unary_stream(
+                '/dgx.v1.NodeChannel/FetchAgent',
+                request_serializer=agent__pb2.FetchAgentRequest.SerializeToString,
+                response_deserializer=agent__pb2.AgentChunk.FromString,
+                _registered_method=True)
 
 
 class NodeChannelServicer:
@@ -70,6 +75,13 @@ class NodeChannelServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def FetchAgent(self, request, context):
+        """Новый бинарник агента (AGENT_UPDATE): по тому же mTLS-соединению, без отдельной ссылки и токена.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_NodeChannelServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -82,6 +94,11 @@ def add_NodeChannelServicer_to_server(servicer, server):
                     servicer.RotateCredential,
                     request_deserializer=agent__pb2.RotateCredentialRequest.FromString,
                     response_serializer=agent__pb2.RotateCredentialResponse.SerializeToString,
+            ),
+            'FetchAgent': grpc.unary_stream_rpc_method_handler(
+                    servicer.FetchAgent,
+                    request_deserializer=agent__pb2.FetchAgentRequest.FromString,
+                    response_serializer=agent__pb2.AgentChunk.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -141,6 +158,33 @@ class NodeChannel:
             '/dgx.v1.NodeChannel/RotateCredential',
             agent__pb2.RotateCredentialRequest.SerializeToString,
             agent__pb2.RotateCredentialResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FetchAgent(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/dgx.v1.NodeChannel/FetchAgent',
+            agent__pb2.FetchAgentRequest.SerializeToString,
+            agent__pb2.AgentChunk.FromString,
             options,
             channel_credentials,
             insecure,

@@ -27,10 +27,18 @@ type Net interface {
 	Handle(ctx context.Context, op *pb.NetOp) (any, error)
 }
 
+// Updater — обновление самого агента (selfupdate.Updater); nil — команда AGENT_UPDATE не поддерживается.
+type Updater interface {
+	Can() (bool, string)
+	Handle(ctx context.Context, id string, s *pb.AgentUpdateSpec, progress func(uint32, string)) error
+	Confirm() error
+}
+
 // executor выполняет команды асинхронно и идемпотентно по Command.id (CP повторяет их после переподключения).
 type executor struct {
 	rt  Runtime
 	net Net
+	upd Updater
 
 	mu       sync.Mutex
 	done     map[string]*pb.CommandAck     // финальные ACK — повтор команды получает тот же ответ
@@ -124,6 +132,12 @@ func (x *executor) handle(ctx context.Context, c *pb.Command, send func(*pb.Agen
 				_ = send(&pb.AgentMessage{Msg: &pb.AgentMessage_NetResult{NetResult: &pb.NetResult{
 					CommandId: c.Id, Json: string(b)}}})
 			}
+		case pb.Command_AGENT_UPDATE:
+			if x.upd == nil {
+				err = errUnsupported(c.Op)
+				break
+			}
+			err = x.upd.Handle(cctx, c.Id, c.GetUpdate(), progress)
 		case pb.Command_WEIGHTS_SCAN, pb.Command_WEIGHTS_FETCH, pb.Command_WEIGHTS_DELETE:
 			var inv *pb.WeightsInventory
 			inv, err = x.rt.Weights(cctx, c.Op, c.GetWeights(), progress)

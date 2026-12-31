@@ -10,6 +10,7 @@ from fastapi import FastAPI
 
 from . import __version__, errors
 from .agent_channel import Hub, StatusMonitor, start_server
+from .agentbin import AgentBinary
 from .alerts import AlertWatcher
 from .auth import AuthService, LoginLimiter, load_or_create_key
 from .backup import Backup
@@ -71,7 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         server = svc = None
         if s.grpc_listen:
             server, app.state.grpc_port, svc = start_server(con, app.state.ca, app.state.hub, s, s.grpc_listen,
-                                                       app.state.dispatcher)
+                                                       app.state.dispatcher, app.state.agent_binary)
         gw_cfg = gateway_config(con, s.data_dir)
         gw = Gateway(con, gw_cfg) if gw_cfg else None
         if gw:
@@ -146,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.hub = Hub()
     app.state.dispatcher = Dispatcher(con, app.state.hub)
     app.state.dispatcher.image_links = ImageLinks()
+    app.state.agent_binary = AgentBinary(settings.data_dir.parent / "agent" / "dist" / "dgx-agent")
     app.state.dispatcher.cipher = app.state.cipher
     app.state.grpc_port = None
     app.state.gateway = None

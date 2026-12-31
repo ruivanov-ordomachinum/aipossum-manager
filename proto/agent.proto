@@ -15,6 +15,8 @@ service NodeChannel {
   rpc Connect(stream AgentMessage) returns (stream ControlMessage);
   // Продление leaf на 80% TTL (2880 с из 3600 с, ADR-000 B3).
   rpc RotateCredential(RotateCredentialRequest) returns (RotateCredentialResponse);
+  // Новый бинарник агента (AGENT_UPDATE): по тому же mTLS-соединению, без отдельной ссылки и токена.
+  rpc FetchAgent(FetchAgentRequest) returns (stream AgentChunk);
 }
 
 // ─── Envelopes ───────────────────────────────────────────────────────────────
@@ -66,6 +68,8 @@ message Hello {
   Capabilities capabilities = 5;
   repeated EnvironmentInfo environments = 6;            // образы, уже имеющиеся на узле
   repeated string running_model_ids = 7;                // контейнеры dgx.managed, найденные при старте
+  bool self_update = 8;                                 // агент умеет обновлять себя по AGENT_UPDATE
+  string self_update_note = 9;                          // почему не умеет (нет systemd, каталог только для чтения)
 }
 
 message Welcome {
@@ -133,6 +137,7 @@ message Command {
     WEIGHTS_SCAN = 8; WEIGHTS_FETCH = 9; WEIGHTS_DELETE = 10;   // библиотека весов на узле
     MODEL_LOGS = 11;                                    // хвост лога контейнера модели (docker logs --tail)
     NET = 12;                                           // сеть узла через NetworkManager (NetOp.action)
+    AGENT_UPDATE = 13;                                  // заменить бинарник агента и перезапуститься (с возвратом при неудаче)
   }
   Op op = 2;
   int64 ts_ms = 3;
@@ -143,8 +148,18 @@ message Command {
     EnvInstallSpec env = 6;
     WeightsOp weights = 7;
     NetOp net = 9;
+    AgentUpdateSpec update = 10;
   }
 }
+
+message AgentUpdateSpec {
+  string version = 1;                                    // что должен ответить `dgx-agent version` новый бинарник
+  string sha256 = 2;                                     // hex; приходит по mTLS — им проверяется скачанный файл
+  int64 size_bytes = 3;
+}
+
+message FetchAgentRequest { string sha256 = 1; }         // CP отдаёт файл, только если он всё ещё тот же
+message AgentChunk { bytes data = 1; }
 
 message NetOp {                                          // сеть узла (NetworkManager); изменения — с checkpoint и откатом
   string action = 1;                                     // list|wifi_scan|wifi_connect|ipv4|confirm|rollback

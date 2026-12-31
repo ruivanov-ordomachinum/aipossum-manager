@@ -30,6 +30,7 @@
 service NodeChannel {                                  // агент → CP:18443
   rpc Connect(stream AgentMessage) returns (stream ControlMessage);
   rpc RotateCredential(RotateCredentialRequest) returns (RotateCredentialResponse);
+  rpc FetchAgent(FetchAgentRequest) returns (stream AgentChunk);   // бинарник агента для AGENT_UPDATE
 }
 // AgentMessage.oneof:   hello | heartbeat | telemetry | ack | progress | env_status
 // ControlMessage.oneof: welcome | command | cancel
@@ -62,3 +63,18 @@ CommandProgress{ command_id, progress_pct, message, ts_ms }
 - Потеря узла (offline): CP переводит его модели в `needs_relocation` (ADR-000 §2) и, если на втором
   узле есть fit и `relocation_policy=migrate`, ставит их в `queued` на нём.
 - Multi-node inference (NCCL) — вне 1.0 (ADR-001 §5); сообщения пулов (PoolLease/PoolRelease) удалены.
+
+## Обновление агента (AGENT_UPDATE)
+
+1. Агент в `Hello.self_update` говорит, может ли обновить себя: он запущен юнитом systemd и каталог бинарника доступен на
+   запись. Иначе — причина в `self_update_note`.
+2. CP по кнопке «Обновить» шлёт версию, sha256 и размер файла `<каталог CP>/agent/dist/dgx-agent`. Файл агент берёт через
+   `FetchAgent` — то же mTLS-соединение, та же проверка allowlist.
+3. Агент сверяет sha256, запускает новый файл с `version`, сохраняет себя как `dgx-agent.prev` и запускает его сторожем
+   (`update-guard`) в отдельном юните через `systemd-run`.
+4. Сторож подменяет файл, перезапускает юнит агента и 60 с ждёт, пока новый агент получит `Welcome`. Не дождался —
+   возвращает прежний файл и снова перезапускает.
+5. CP после переподключения повторяет ту же команду. Агент отвечает по `update.json` в каталоге состояния: `ACK_DONE` или
+   `ACK_FAILED` с причиной. Нет ответа 3 минуты — операция закрывается как неудачная.
+
+Пока операция идёт, потеря связи с узлом не считается потерей узла: контейнеры моделей работают, перенос не начинается.

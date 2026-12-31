@@ -13,7 +13,12 @@ export interface Node {
   id: string; name: string; status: "online" | "degraded" | "offline"; address?: string;
   last_seen_ms?: number; paired_at_ms?: number; agent_version?: string; gpu_capability?: string;
   driver_version?: string; mem_total_bytes?: number; is_cp?: boolean; tags?: string[];
-  telemetry?: NodeTelemetry;
+  telemetry?: NodeTelemetry; agent_update?: AgentUpdate;
+}
+/** У менеджера другая версия агента, чем на узле; can=false — агент не умеет обновить себя (note — почему). */
+export interface AgentUpdate {
+  version: string; can: boolean; note?: string; error?: string;
+  running?: { operation_id: string; message?: string; progress_pct?: number };
 }
 /** Последняя телеметрия агента (нет у offline-узла). */
 export interface NodeTelemetry {
@@ -247,6 +252,7 @@ export const api = {
   createNode: (name: string) => call<PairingTicket>("POST", "/nodes", { name }),
   deleteNode: (id: string) => call<unknown>("DELETE", `/nodes/${id}`),
   repairNode: (id: string) => call<PairingTicket>("POST", `/nodes/${id}/repair`),
+  updateAgent: (id: string) => call<Operation>("POST", `/nodes/${id}/agent/update`),
   network: (id: string) => call<{ interfaces: NetIface[]; writable: boolean }>("GET", `/nodes/${id}/network`),
   wifiScan: (id: string, device: string) =>
     call<{ networks: WifiNet[] }>("POST", `/nodes/${id}/network/wifi/scan?device=${encodeURIComponent(device)}`),

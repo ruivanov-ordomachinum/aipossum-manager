@@ -110,6 +110,23 @@ components:
         is_cp: {type: boolean, description: на узле работает CP (ADR-001 §5)}
         tags: {type: array, items: {type: string}}
         telemetry: {$ref: '#/components/schemas/NodeTelemetry', description: "последняя телеметрия агента (нет — узел offline или агент ещё не прислал)"}
+        agent_update: {$ref: '#/components/schemas/AgentUpdate', description: "у менеджера другая версия агента, чем на узле (нет поля — версии совпадают)"}
+    AgentUpdate:
+      type: object
+      required: [version, can]
+      properties:
+        version: {type: string, description: версия агента рядом с менеджером}
+        can: {type: boolean, description: агент на узле может обновить себя сам}
+        note: {type: string, description: почему не может (нет — агент старый и такой команды не знает)}
+        running:
+          type: object
+          description: обновление идёт
+          required: [operation_id]
+          properties:
+            operation_id: {type: string}
+            message: {type: string}
+            progress_pct: {type: integer}
+        error: {type: string, description: чем закончилась последняя попытка поставить эту версию}
     PairingTicket:
       type: object
       required: [node_id, pairing_code, expires_ms]
@@ -257,7 +274,7 @@ components:
       required: [id, kind, status]
       properties:
         id: {type: string}
-        kind: {type: string, enum: [start, stop, restart, reload, batch, env_install, env_remove, drain, publish, rotate]}
+        kind: {type: string, enum: [start, stop, restart, reload, batch, env_install, env_remove, drain, publish, rotate, agent_update]}
         status: {type: string, enum: [queued, running, succeeded, failed, cancelled]}
         payload: {type: object, additionalProperties: true}
         result: {type: object, additionalProperties: true}
@@ -1094,6 +1111,20 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /nodes/{node_id}/agent/update:
+    parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [nodes]
+      summary: обновить агента узла до версии менеджера (сам вернётся на прежнюю, если новая не вышла на связь; модели не останавливаются)
+      operationId: updateNodeAgent
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '202': {description: операция kind=agent_update, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {description: рядом с менеджером нет файла агента}
   /nodes/{node_id}/network:
     parameters: [{name: node_id, in: path, required: true, schema: {type: string}}]
     get:

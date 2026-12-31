@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 import grpc
 from cryptography import x509
 
+from .agentbin import AgentBinary
 from .config import Settings
 from .db import now_ms, setting, tx
 from .errors import ApiError
@@ -51,6 +52,8 @@ def peer_node_id(context: grpc.ServicerContext) -> str | None:
 class _Session:
     node_id: str
     outbox: queue.Queue = field(default_factory=queue.Queue)
+    self_update: bool = False           # Hello: агент умеет обновлять себя
+    self_update_note: str = ""          # …или почему нет
 
 
 class Hub:
@@ -77,6 +80,12 @@ class Hub:
         with self._lock:
             return set(self._sessions)
 
+    def self_update(self, node_id: str) -> tuple[bool, str] | None:
+        """Умеет ли подключённый агент обновлять себя и почему нет; None — узел не на связи."""
+        with self._lock:
+            s = self._sessions.get(node_id)
+        return (s.self_update, s.self_update_note) if s else None
+
     def disconnect(self, node_id: str) -> None:
         with self._lock:
             s = self._sessions.pop(node_id, None)
@@ -94,8 +103,10 @@ class Hub:
 
 
 class NodeChannel(pb_grpc.NodeChannelServicer):
-    def __init__(self, con: sqlite3.Connection, ca: CertificateAuthority, hub: Hub, settings: Settings, dispatcher=None):
+    def __init__(self, con: sqlite3.Connection, ca: CertificateAuthority, hub: Hub, settings: Settings, dispatcher=None,
+                 agent_binary: AgentBinary | None = None):
         self.con, self.ca, self.hub, self.settings, self.d = con, ca, hub, settings, dispatcher
+        self.agent_binary = agent_binary
         # Активные обработчики Connect и их reader-потоки: при остановке CP соединение с БД закрывается только
         # после их выхода — gRPC не прерывает поток обработчика, а close() во время запроса другого потока — segfault.
         self._active = 0
@@ -149,7 +160,7 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
                 " driver_version=?, mem_total_bytes=?, address=coalesce(?, address) WHERE id=?",
                 (now, h.agent_version or None, caps.gpu_capability or None, caps.driver_version or None,
                  caps.mem_total_bytes or None, addr, node_id))
-        sess = _Session(node_id)
+        sess = _Session(node_id, self_update=h.self_update, self_update_note=h.self_update_note[:300])
         self.hub.attach(sess)
         log.info("agent connected node=%s version=%s", node_id, h.agent_version)
 
@@ -212,6 +223,17 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
         elif kind == "weights_inventory" and self.d:
             self.d.on_inventory(node_id, m.weights_inventory)
 
+    # ── FetchAgent ───────────────────────────────────────────────────────
+    def FetchAgent(self, request, context):  # noqa: N802
+        """Бинарник агента для обновления (AGENT_UPDATE): узел из allowlist, файл — ровно названный в команде."""
+        if not self._allowed(peer_node_id(context)):
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, "узел не в allowlist")
+        chunks = self.agent_binary.stream(request.sha256) if self.agent_binary else None
+        if chunks is None:
+            context.abort(grpc.StatusCode.NOT_FOUND, "на CP уже другая версия агента — запустите обновление ещё раз")
+        for c in chunks:
+            yield pb.AgentChunk(data=c)
+
     # ── RotateCredential ─────────────────────────────────────────────────
     def RotateCredential(self, request, context):  # noqa: N802
         node_id = peer_node_id(context)
@@ -229,6 +251,9 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
                                            expires_at_ms=not_after)
 
 
+AGENT_UPDATE_LIMIT_MS = 180_000     # скачивание + 60 с ожидания связи на узле + возврат прежней версии
+
+
 class StatusMonitor(threading.Thread):
     def __init__(self, con: sqlite3.Connection, period_s: float = 1.0, telemetry: dict | None = None):
         super().__init__(name="node-status", daemon=True)
@@ -244,6 +269,11 @@ class StatusMonitor(threading.Thread):
                              "(last_seen_ms IS NULL OR last_seen_ms < ?)", (now - off,))
             self.con.execute("UPDATE node SET status='degraded' WHERE status='online' AND last_seen_ms < ?",
                              (now - deg,))
+            # узел не вернулся после обновления агента: иначе операция висит «в процессе» и мешает повторить
+            self.con.execute("UPDATE operation SET status='failed', finished_at_ms=?, error=? WHERE kind='agent_update'"
+                             " AND status IN ('queued','running') AND created_at_ms < ?",
+                             (now, f"узел не сообщил об итоге за {AGENT_UPDATE_LIMIT_MS // 1000} с",
+                              now - AGENT_UPDATE_LIMIT_MS))
         if self.telemetry:
             # последняя телеметрия offline-узла — не текущая: без этого экспорт и графики рисовали её часами
             for (nid,) in self.con.execute("SELECT id FROM node WHERE status='offline'").fetchall():
@@ -282,14 +312,14 @@ class ServerCert:
 
 
 def start_server(con: sqlite3.Connection, ca: CertificateAuthority, hub: Hub, settings: Settings,
-                 address: str, dispatcher=None) -> tuple[grpc.Server, int, NodeChannel]:
+                 address: str, dispatcher=None, agent_binary: AgentBinary | None = None) -> tuple[grpc.Server, int, NodeChannel]:
     cert = ServerCert(ca)
     # Каждый Connect держит поток; ≤2 узла в 1.0 (ADR-001 §5) + запас на RotateCredential и переподключения.
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="grpc"),
                          options=[("grpc.keepalive_time_ms", 20000), ("grpc.keepalive_timeout_ms", 10000),
                                   ("grpc.http2.min_ping_interval_without_data_ms", 5000),
                                   ("grpc.keepalive_permit_without_calls", 1)])
-    svc = NodeChannel(con, ca, hub, settings, dispatcher)
+    svc = NodeChannel(con, ca, hub, settings, dispatcher, agent_binary)
     pb_grpc.add_NodeChannelServicer_to_server(svc, server)
     # несколько адресов через запятую: 127.0.0.1:18443 (агент узла CP) + адрес прямого линка ко второму Spark
     # credentials gRPC — на каждый порт свои (один объект второй раз не принимается)
