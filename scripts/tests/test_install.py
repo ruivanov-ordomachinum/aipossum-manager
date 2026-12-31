@@ -43,6 +43,12 @@ HTTPServer((sys.argv[1], int(sys.argv[2])), H).serve_forever()"""
 def web(n, on):
     f = S / f"{n}.pid"
     if n not in ("dgx-gateway", "dgx-prometheus"): return
+    if os.environ.get("SYSTEMD") == "real":
+        # контейнеры живут у dockerd, а не в cgroup CP: иначе systemd убил бы «шлюз» вместе с остановленным CP
+        subprocess.run(["systemctl", "--user", "stop", "stub-" + n], stderr=subprocess.DEVNULL)
+        if on: subprocess.run(["systemd-run", "--user", "--collect", "--quiet", "--unit=stub-" + n, sys.executable, "-c", WEB,
+                               *load(n)["listen"].rsplit(":", 1)], check=True)
+        return
     if f.exists():
         try: os.kill(int(f.read_text()), signal.SIGKILL)
         except OSError: pass
@@ -154,7 +160,8 @@ PYTHON3 = r'''#!/bin/bash
 if [ "$1 $2" = "-m venv" ]; then
   mkdir -p "$3/bin"
   printf '#!/bin/bash\nexit 0\n' > "$3/bin/python"
-  printf '#!/bin/bash\n[ "$1" = show ] && echo "Version: test"\nexit 0\n' > "$3/bin/pip"
+  # колёс в тестовом пакете нет; лежит wheels/dgx-cp — это «CP новой версии» (test_self_update.py)
+  printf '#!/bin/bash\n[ "$1" = show ] && echo "Version: test"\nwhile [ $# -gt 0 ]; do [ "$1" = --find-links ] && [ -f "$2/dgx-cp" ] && install -m 755 "$2/dgx-cp" "$(dirname "$0")/dgx-cp"; shift; done\nexit 0\n' > "$3/bin/pip"
   printf '#!/bin/bash\n[ -f "$STUB/fail-cp" ] && grep -q "^$1$" "$STUB/fail-cp" && { echo "stub: сбой $1" >&2; exit 1; }\nexec "$REAL_CP" "$@"\n' > "$3/bin/dgx-cp"
   chmod +x "$3/bin/"*
   exit 0
@@ -167,7 +174,7 @@ def build_agent(out: Path) -> None:
     subprocess.run(["go", "build", "-buildvcs=false", "-o", str(out), "./cmd/dgx-agent"], cwd=REPO / "agent", check=True)
 
 
-class Install(unittest.TestCase):
+class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.shared = Path(tempfile.mkdtemp(prefix="dgx-pkg-"))
@@ -256,7 +263,8 @@ class Install(unittest.TestCase):
     def secrets(self):
         return {f: (self.dir / f).read_text() for f in ("admin.pw", "data/gateway/gateway.env", "data/gateway/db.env")}
 
-    # ── сценарии ──
+
+class Install(Base):
     def test_package_without_images_pulls_them(self):
         m = self.pkg / "images/manifest"
         full = m.read_text()
@@ -344,6 +352,31 @@ class Install(unittest.TestCase):
         self.assertEqual(text, (self.dir / "cp.local.env").read_text())
         self.assertNotIn("8444", " ".join(self.ours()))
         self.assertIn("DGX_COMFY_LISTEN задан", self.sh("--no-lan", ok=False))
+
+    def test_stand_from_sources_becomes_a_package_install(self):
+        """~/dgx-stage1 (stage-deploy.sh): нет признака, состояние агента в agent/, HTTPS-имена в cp.env."""
+        self.sh("--lan")
+        self.wait_gateway()
+        (self.dir / ".aipossum-install").unlink()
+        for f in (self.dir / "agent-state").iterdir():
+            shutil.move(f, self.dir / "agent" / f.name)
+        env = self.dir / "cp.env"
+        env.write_text("".join(x for x in env.read_text().splitlines(True) if "GATEWAY_HOST" not in x and "MIGRATIONS" not in x)
+                       + "DGX_CP_TLS_NAMES=my.spark\n")
+        node = json.loads((self.dir / "agent/agent.json").read_text())["node_id"]
+        runs = (self.stub / "docker.log").read_text().count("--name dgx-gateway ")
+        if os.geteuid() == 0:                               # файлы от root в контейнере сборки: отказ до остановки CP
+            os.chown(self.dir / "ui/dist", 12345, 12345)
+            self.assertIn("файлы другого пользователя (ui/dist)", self.sh(ok=False))
+            self.assertIn("127.0.0.1:8080", self.ours())
+            os.chown(self.dir / "ui/dist", 0, 0)
+        out = self.sh()
+        self.assertIn("узлы online", out)
+        self.assertNotIn("сопряжение агента", out)
+        self.assertEqual(json.loads((self.dir / "agent-state/agent.json").read_text())["node_id"], node)
+        self.assertEqual(self.conf("cp.local.env"), {"DGX_CP_TLS_NAMES": "my.spark"})
+        self.assertIn("state=installed", (self.dir / ".aipossum-install").read_text())
+        self.assertEqual((self.stub / "docker.log").read_text().count("--name dgx-gateway "), runs)   # шлюз не пересоздан
 
     def test_upgrade_after_password_change(self):
         self.sh("--gateway-port", "0", "--no-prometheus", "--https", "off")

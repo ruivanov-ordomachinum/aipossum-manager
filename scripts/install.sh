@@ -138,7 +138,8 @@ if [ "$MODE" = uninstall ]; then
   fi
   cp_port=$(sed -n 's/.*dgx-cp serve .*--port \([0-9]*\).*/\1/p' "$U/$CPU.service" 2>/dev/null || true)
   systemctl --user disable --now "$AGU" "$CPU" 2>/dev/null || true
-  rm -f "$U/$CPU.service" "$U/$AGU.service"
+  systemctl --user disable --now "dgx-update$SUFFIX" 2>/dev/null || true      # прерванное обновление кнопкой
+  rm -f "$U/$CPU.service" "$U/$AGU.service" "$U/dgx-update$SUFFIX.service"
   systemctl --user daemon-reload || true
   ok "юниты $CPU, $AGU удалены"
   VOLS=$(env_get "$MARK" volumes); left=""
@@ -378,6 +379,9 @@ if [ "$UPGRADE" = 1 ]; then
   [ -z "$old_grpc" ] || [ "$old_grpc" = "$GRPC_PORT" ] || warn "gRPC был на порту $old_grpc, сейчас $GRPC_PORT — агенту понадобится повторное сопряжение"
   od=$(env_get "$OLD" DGX_DATA_DIR)
   [ -z "$od" ] || [ "$od" = "$DIR/data" ] || [ ! -d "$od" ] || fail "DGX_DATA_DIR в cp.env — $od, а установщик работает с $DIR/data: перенесите данные или укажите --dir"
+  # старый stage-deploy.sh собирал UI и агент в контейнере от root: rm -rf ниже упал бы уже с остановленным CP
+  alien=$(cd "$DIR" && find cp db scripts docker ui/dist agent/dist .venv ! -user "$(id -u)" -print -quit 2>/dev/null || true)
+  [ -z "$alien" ] || fail "в $DIR есть файлы другого пользователя ($alien) — sudo chown -R $USER: $DIR/ui $DIR/agent $DIR/cp"
   NODEPEM=$DIR/agent-state/node.pem
   if [ -f "$NODEPEM" ] && command -v openssl >/dev/null; then
     openssl x509 -checkend 0 -noout -in "$NODEPEM" >/dev/null 2>&1 \
@@ -418,11 +422,18 @@ if [ "$UPGRADE" = 1 ]; then
   systemctl --user stop "$AGU" "$CPU" 2>/dev/null || true
   if [ -f "$DIR/data/registry.sqlite" ]; then
     mkdir -p "$DIR/data/backups"
+    # имя и место копии знает update_runner.py: по ней он возвращает реестр прежней версии
     b=$DIR/data/backups/pre-upgrade-$(date -u +%Y%m%d-%H%M%S).sqlite
     python3 -c 'import sqlite3,sys; s=sqlite3.connect(sys.argv[1]); d=sqlite3.connect(sys.argv[2]); s.backup(d)' \
       "$DIR/data/registry.sqlite" "$b" && chmod 600 "$b" && ok "резервная копия реестра: $b"
     cp -p "$DIR/cp.env" "${b%.sqlite}.cp.env" && chmod 600 "${b%.sqlite}.cp.env"
   fi
+fi
+# стенд из исходников (stage-deploy.sh) мог хранить состояние агента в agent/ — узел тот же, сопряжение не нужно
+if [ ! -f "$DIR/agent-state/agent.json" ] && [ -f "$DIR/agent/agent.json" ]; then
+  mkdir -p "$DIR/agent-state" && chmod 700 "$DIR/agent-state"
+  cp -p "$DIR/agent/node.pem" "$DIR/agent/ca.crt" "$DIR/agent/agent.json" "$DIR/agent-state/"
+  ok "состояние агента перенесено в agent-state"
 fi
 rm -rf "$DIR/cp" "$DIR/db" "$DIR/scripts" "$DIR/docker" "$DIR/ui/dist" "$DIR/agent/dist"
 cp -a "$PKG/cp" "$PKG/db" "$PKG/scripts" "$PKG/docker" "$PKG/openapi.yaml" "$PKG/VERSION" "$DIR"/
@@ -617,7 +628,8 @@ for _ in $(seq 30); do
     python3 -c 'import json,sys;print(",".join(n["name"] for n in json.load(sys.stdin) if n["status"]=="online"))' || true)
   [ -n "$online" ] && break; sleep 2
 done
-for _ in $(seq 90); do curl -sf "http://127.0.0.1:$CP_PORT/readyz" >/dev/null && break; sleep 2; done   # шлюз: миграции ~30–60 с
+# шлюз: миграции ~30–60 с. Обновление кнопкой (update_runner.py) ждёт готовности само и задаёт здесь 0
+for _ in $(seq $((${DGX_READY_WAIT_S:-180} / 2))); do curl -sf "http://127.0.0.1:$CP_PORT/readyz" >/dev/null && break; sleep 2; done
 curl -s "http://127.0.0.1:$CP_PORT/readyz"; echo
 [ -n "$online" ] && ok "узлы online: $online" || warn "агент ещё не в сети — journalctl --user -u $AGU -n 30"
 echo

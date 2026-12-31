@@ -20,8 +20,8 @@ OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchma
 - **Chat and benchmark pages:** test chat (direct or via the gateway, optional web search through your own SearXNG),
   benchmarks for speed, needle-in-a-haystack, code tests in a sandbox, GSM8K, MMLU-Pro and IFEval.
 - **Operations:** thermal policy, nightly registry backups, an offline kit for air-gapped installs (`scripts/kit.py`),
-  one-click agent updates (a broken version is rolled back), node network settings (Wi-Fi/IPv4 with automatic
-  rollback), HTTPS on the LAN with a name-constrained local CA.
+  one-click manager and agent updates from signed releases (a broken version is rolled back), node network settings
+  (Wi-Fi/IPv4 with automatic rollback), HTTPS on the LAN with a name-constrained local CA.
 
 ## Requirements
 

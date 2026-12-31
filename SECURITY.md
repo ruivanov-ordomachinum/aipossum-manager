@@ -29,5 +29,8 @@ repository). Do not open a public issue for them.
 - Once a day the manager asks `api.github.com` for the latest release number, so it can tell an admin about a new version.
   The request carries no data about the installation, and nothing is downloaded or installed. Turn it off on the Nodes
   page or with `DGX_UPDATE_CHECK=0` in `cp.local.env`.
+- An update starts only when an admin presses the button. The manager installs a package only if its checksum is signed
+  with the release key built into the running version (`cp/dgx_cp/relsig.py`) and its version is newer. That key is not
+  kept on GitHub, so access to the repository alone is not enough to ship an update.
 - Dependency and image scanning: `.github/workflows/security.yml` (pip-audit, govulncheck, npm audit) and
   `scripts/spark/vulncheck.sh` (trivy on the node).

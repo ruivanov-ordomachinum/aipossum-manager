@@ -50,6 +50,7 @@ from .routes import (
     weights,
 )
 from .routes.models import request_stop, start_model
+from .selfupdate import SelfUpdate
 from .thermal import ThermalPolicy
 from .updates import UpdateChecker
 from .webguard import OriginGuard, trust_proxies
@@ -111,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.bench.shutdown()                     # первым: прогон держит docker-процессы и не должен держать стоп CP
             monitor.stop_event.set()
             app.state.updates.stop_event.set()
+            app.state.self_update.close()
             if gw:
                 gw.stop_event.set()
                 gw.join(timeout=10)
@@ -158,6 +160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.gateway = None
     app.state.bench = BenchRunner(con, s.data_dir)
     app.state.updates = UpdateChecker(con)
+    app.state.self_update = SelfUpdate(con, s.data_dir)
     errors.install(app)
     app.add_middleware(OriginGuard, prefix=API_PREFIX)
     app.add_middleware(TraceMiddleware)

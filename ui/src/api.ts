@@ -243,12 +243,38 @@ export function agentMismatch(agentVersion: string | null | undefined, about: Ab
 export interface Updates {
   current: string; enabled: boolean; locked: boolean; available: boolean; checked_at_ms?: number; error?: string;
   latest?: { version: string; url: string; published_at?: string; notes?: string; package?: boolean };
+  install: ManagerInstall;
+}
+/** Обновление менеджера кнопкой: идущее или последнее. supported=false — установка не из пакета (reason — почему). */
+export interface ManagerInstall {
+  supported: boolean; reason?: string; from?: string; to?: string; source?: "github" | "file"; step?: string;
+  phase?: "downloading" | "verifying" | "unpacking" | "confirm" | "starting" | "installing" | "rolling_back" | "done" | "rolled_back" | "failed" | "cancelled";
+  progress_pct?: number; error?: string; restart_gateway?: boolean; started_at_ms?: number; finished_at_ms?: number;
+}
+/** Файл пакета целиком в теле запроса; XHR — ради хода загрузки (у fetch его нет). */
+function putFile(f: File, onPct: (p: number) => void): Promise<void> {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", `/api/v1/updates/files/${encodeURIComponent(f.name)}`);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onPct(Math.floor(e.loaded * 100 / e.total)); };
+    x.onerror = () => no(new Error(tr("связь прервалась")));
+    x.onload = () => {
+      if (x.status < 300) return ok();
+      let e: { code?: string; message?: string } = {};
+      try { e = JSON.parse(x.responseText).error ?? {}; } catch { /* не JSON */ }
+      no(new ApiError(x.status, e.code ?? "internal", e.message ?? `HTTP ${x.status}`));
+    };
+    x.send(f);
+  });
 }
 
 export const api = {
   updates: () => call<Updates>("GET", "/updates"),
   setUpdateCheck: (enabled: boolean) => call<Updates>("PATCH", "/updates", { enabled }),
   checkUpdates: () => call<Updates>("POST", "/updates/check"),
+  installUpdate: (b: { file?: string; restart_gateway?: boolean }) => call<Updates>("POST", "/updates/install", b),
+  cancelUpdate: () => call<Updates>("DELETE", "/updates/install"),
+  uploadUpdate: putFile,
   chat: chatStream,
   about: () => call<About>("GET", "/about"),
   login: (username: string, password: string) =>

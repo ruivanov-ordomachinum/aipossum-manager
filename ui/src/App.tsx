@@ -20,7 +20,11 @@ type Page = "cluster" | "models" | "chat" | "requests" | "bench" | "weights" | "
 
 export function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [page, setPage] = useState<Page>("cluster");
+  const [page, setPage] = useState<Page>(() => {
+    const p = sessionStorage.getItem("dgx.page");           // после обновления менеджера — обратно к его итогу
+    sessionStorage.removeItem("dgx.page");
+    return p === "nodes" ? p : "cluster";
+  });
   const [chatModel, setChatModel] = useState<string>();
   const [about, setAbout] = useState<About | null>(null);
 
@@ -86,7 +90,7 @@ export function App() {
           <button className="btn" onClick={() => api.logout().finally(onAuthLost)}>{tr("Выйти")}</button>
         </div>
       </header>
-      {atLeast(user, "admin") && <UpdateNotice />}
+      {atLeast(user, "admin") && <UpdateNotice onOpen={() => setPage("nodes")} />}
       <main key={themeKey}>
         <ErrorBoundary resetKey={page}>
         {page === "cluster" && <ClusterPage user={user} onAuthLost={onAuthLost} />}

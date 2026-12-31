@@ -85,6 +85,7 @@ main { max-width: 1400px; }
 .metric .mv { font-weight: 700; font-size: 15px; }
 .bar { height: 6px; background: var(--track); border-radius: 4px; overflow: hidden; margin-top: 8px; }
 .bar > i { display: block; height: 100%; transition: width .4s; }
+.bar.busy > i { animation: busy 1.4s ease-in-out infinite; } @keyframes busy { 50% { opacity: .35; } }
 svg.spark { display: block; width: 100%; margin-top: 6px; }
 .spark-empty { height: 34px; margin-top: 6px; font-size: 11px; display: flex; align-items: center; }
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }

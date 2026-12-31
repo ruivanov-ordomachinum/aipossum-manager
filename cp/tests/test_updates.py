@@ -41,7 +41,7 @@ def test_parse_release():
 def test_api_check_and_switch(admin, app, monkeypatch):
     up = app.state.updates
     u = admin.get("/api/v1/updates").json()
-    assert u == {"current": __version__, "enabled": True, "locked": False, "available": False}
+    assert u == {"current": __version__, "enabled": True, "locked": False, "available": False, "install": u["install"]}
     assert up.due()
 
     up.fetch = lambda: updates.parse_release(_release())

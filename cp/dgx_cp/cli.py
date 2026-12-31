@@ -1,4 +1,4 @@
-"""dgx-cp: serve | migrate | create-admin | admin-token | verify-package."""
+"""dgx-cp: serve | migrate | create-admin | admin-token | verify-package | gateway-plan."""
 
 from __future__ import annotations
 
@@ -95,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("admin-token", help="токен API на 15 минут для скриптов узла (нужен доступ к каталогу data/)")
     vp = sub.add_parser("verify-package", help="проверить подпись скачанного пакета (рядом нужны .sha256 и .sha256.sig)")
     vp.add_argument("package", type=Path)
+    sub.add_parser("gateway-plan", help="тронет ли этот код работающий шлюз: none | restart | recreate | run | off | blocked")
     a = p.parse_args(argv)
     if a.cmd == "verify-package":
         from .relsig import SignatureError, verify_package
@@ -105,6 +106,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     s = Settings()
+
+    if a.cmd == "gateway-plan":                      # код новой версии рядом с работающим CP: реестр — только чтение
+        import sqlite3
+
+        from .gateway import Gateway, gateway_config
+        ro = sqlite3.connect(f"file:{s.db_path}?mode=ro", uri=True)
+        ro.row_factory = sqlite3.Row
+        gw = gateway_config(ro, s.data_dir)
+        print(Gateway(ro, gw).plan() if gw else "off")
+        return 0
 
     if a.cmd == "serve":
         import uvicorn

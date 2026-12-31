@@ -79,14 +79,14 @@ def test_reconcile(admin, app, tmp_path):
     cfg = GatewayConfig(image="litellm:test", host="127.0.0.1", port=14000, dir=tmp_path / "gw")
     d = FakeDocker()
     gw = Gateway(con, cfg, runner=d)
-    assert gw.tick() == "blocked" and "LITELLM_MASTER_KEY" in gw.last_error and d.calls == []
+    assert gw.plan() == "blocked" and gw.tick() == "blocked" and "LITELLM_MASTER_KEY" in gw.last_error and d.calls == []
     cfg.env_file.write_text("LITELLM_MASTER_KEY=x\n")
-    assert gw.tick() == "run"
-    assert gw.tick() == "none"
+    assert gw.plan() == "run" and gw.tick() == "run"
+    assert gw.plan() == "none" and gw.tick() == "none"
     m = _create(admin).json()
     admin.post("/api/v1/gateway/models", json={"model_id": m["id"], "name": "ornith"})
     _serve(app, m["id"])
-    assert gw.tick() == "restart"                                       # конфиг изменился
+    assert gw.plan() == "restart" and gw.tick() == "restart"            # конфиг изменился
     assert "ornith-1.5" in cfg.config_file.read_text()
     # образ LiteLLM не от root: в контейнер монтируется только gateway-etc (0755, файлы 0644), секреты — нет
     assert f"{cfg.etc_dir}:/etc/dgx-gateway:ro" in cfg.run_args() and f"{cfg.dir}:" not in " ".join(cfg.run_args())
@@ -96,7 +96,7 @@ def test_reconcile(admin, app, tmp_path):
     d.container["State"]["Running"] = False
     assert gw.tick() == "start"
     gw2 = Gateway(con, GatewayConfig(image="litellm:test", host="127.0.0.1", port=4000, dir=cfg.dir), runner=d)
-    assert gw2.tick() == "recreate"                                      # порт сменился (cutover 14000 → 4000)
+    assert gw2.plan() == "recreate" and gw2.tick() == "recreate"         # порт сменился (cutover 14000 → 4000)
     assert d.container and d.calls[-2:] == ["rm", "run"]
     assert CONTAINER == "dgx-gateway"
     cfg.env_file.write_text("LITELLM_MASTER_KEY=x\nDATABASE_URL=postgresql://u:p@127.0.0.1:5433/litellm\n")

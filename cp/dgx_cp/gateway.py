@@ -301,6 +301,20 @@ class Gateway(threading.Thread):
         if r.returncode != 0:
             raise RuntimeError(f"docker {args[0]}: {r.stderr.strip()[:500]}")
 
+    def plan(self) -> str:
+        """Что сделал бы tick() с контейнером при этом коде — ничего не меняя (dgx-cp gateway-plan, обновление менеджера)."""
+        if not self.cfg.env_file.exists():
+            return "blocked"
+        c = self._inspect()
+        if c is None:
+            return "run"
+        if (c.get("Config", {}).get("Labels") or {}).get(LABEL) != self.cfg.spec_hash():
+            return "recreate"
+        in_db = models_in_db(self.con) and bool(env_value(self.cfg.env_file, "DATABASE_URL"))
+        same = [p.exists() and p.read_text(encoding="utf-8") == t for p, t in (
+            (self.cfg.config_file, render_config(self.con, in_db)), (self.cfg.callback_file, CALLBACK_SRC))]
+        return "none" if all(same) else "restart"
+
     def tick(self) -> str:
         """→ действие: none|run|recreate|restart|start|sync|blocked."""
         if not self.cfg.env_file.exists():

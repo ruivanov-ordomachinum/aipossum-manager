@@ -1,8 +1,9 @@
 """Есть ли новая версия менеджера: раз в сутки анонимный запрос последнего выпуска на GitHub.
 
-Уходит только сам запрос: без версии, имени узла и идентификаторов. Ничего не скачивается и не ставится. Выключить —
-переключатель на странице «Узлы» или DGX_UPDATE_CHECK=0 в cp.local.env. Описание выпуска — чужой текст: UI показывает
-его как обычный текст. Нет сети — тихо: прежний результат остаётся, причина видна на той же странице.
+Уходит только сам запрос: без версии, имени узла и идентификаторов. Ничего не скачивается и не ставится: это делает
+кнопка администратора (selfupdate.py). Выключить — переключатель на странице «Узлы» или DGX_UPDATE_CHECK=0 в
+cp.local.env. Описание выпуска — чужой текст: UI показывает его как обычный текст. Нет сети — тихо: прежний результат
+остаётся, причина видна на той же странице.
 """
 
 from __future__ import annotations
@@ -53,10 +54,11 @@ def parse_release(d: dict) -> dict:
     ver = ".".join(map(str, v))
     names = {str(a.get("name", "")) for a in d.get("assets") or []}
     tars = [n for n in names if re.fullmatch(rf"dgx-spark-manager-{re.escape(ver)}-[0-9a-f]+-arm64\.tar", n)]
-    return {"version": ver, "url": url, "published_at": str(d.get("published_at") or "")[:20],
+    ready = sorted(n for n in tars if {n + ".sha256", n + ".sha256.sig"} <= names)
+    return {"version": ver, "tag": str(d["tag_name"]), "url": url, "published_at": str(d.get("published_at") or "")[:20],
             "notes": str(d.get("body") or "").replace("\r\n", "\n")[:20_000],
             # готовый пакет: сам файл, его сумма и подпись владельца
-            "package": any({n + ".sha256", n + ".sha256.sig"} <= names for n in tars)}
+            "package": bool(ready), "file": ready[-1] if ready else None}
 
 
 class UpdateChecker(threading.Thread):
@@ -81,7 +83,7 @@ class UpdateChecker(threading.Thread):
 
     def status(self) -> dict:
         st = self._state()
-        latest = st.get("latest")
+        latest = {k: v for k, v in (st.get("latest") or {}).items() if k not in ("tag", "file")} or None
         return {"current": __version__, "enabled": self.enabled(), "locked": locked_off(),
                 "checked_at_ms": st.get("checked_at_ms"), "error": st.get("error"), "latest": latest,
                 "available": bool(latest) and (parse_version(latest["version"]) or (0,)) > (parse_version(__version__) or (0,))}

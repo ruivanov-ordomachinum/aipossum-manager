@@ -717,6 +717,26 @@ components:
             published_at: {type: string}
             notes: {type: string, description: описание выпуска (показывать как обычный текст)}
             package: {type: boolean, description: к выпуску приложен подписанный пакет}
+        install:
+          type: object
+          description: последнее обновление менеджера или то, что идёт сейчас
+          required: [supported]
+          properties:
+            supported: {type: boolean, description: эту установку можно обновить кнопкой}
+            reason: {type: string, description: почему нельзя}
+            phase:
+              type: string
+              enum: [downloading, verifying, unpacking, confirm, starting, installing, rolling_back, done, rolled_back, failed, cancelled]
+              description: "confirm — нужно согласие на перезапуск шлюза; rolled_back — возвращена прежняя версия"
+            from: {type: string}
+            to: {type: string}
+            source: {type: string, enum: [github, file]}
+            step: {type: string, description: шаг установщика}
+            restart_gateway: {type: boolean, description: получено согласие на перезапуск шлюза}
+            progress_pct: {type: integer}
+            error: {type: string}
+            started_at_ms: {type: integer, format: int64}
+            finished_at_ms: {type: integer, format: int64}
     About:
       type: object
       required: [product, version]
@@ -864,6 +884,59 @@ paths:
       security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Updates'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /updates/install:
+    post:
+      tags: [system]
+      summary: обновить менеджер — последним выпуском с GitHub или загруженным файлом
+      description: >-
+        Подпись пакета проверяется до установки. Менеджер недоступен минуту-две, модели и шлюз продолжают работать.
+        Если новой версии нужно перезапустить шлюз, ход останавливается на phase=confirm и ждёт повторного запроса с
+        restart_gateway=true. Новая версия не заработала — возвращается прежняя вместе с реестром (phase=rolled_back).
+      operationId: installUpdate
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                file: {type: string, maxLength: 200, nullable: true, description: "имя загруженного пакета; нет — последний выпуск с GitHub"}
+                restart_gateway: {type: boolean, default: false, description: согласие на перезапуск шлюза}
+      responses:
+        '202': {description: начато, content: {application/json: {schema: {$ref: '#/components/schemas/Updates'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [system]
+      summary: отменить подготовку обновления (до начала установки)
+      operationId: cancelUpdate
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Updates'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /updates/files/{name}:
+    put:
+      tags: [system]
+      summary: загрузить пакет, его сумму (.sha256) или подпись (.sha256.sig) — для узла без интернета
+      operationId: uploadUpdateFile
+      security: [{oidc: [dgx.admin]}, {bearerAuth: []}, {cookieAuth: []}]
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/octet-stream: {schema: {type: string, format: binary}}}
+      responses:
+        '204': {description: принято}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}

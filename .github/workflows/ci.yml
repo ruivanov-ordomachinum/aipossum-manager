@@ -81,6 +81,22 @@ jobs:
           export XDG_RUNTIME_DIR=/run/user/$(id -u) SYSTEMD=real
           for _ in $(seq 20); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.5; done
           python scripts/tests/test_agent_update.py
+  self-update:
+    # обновление менеджера кнопкой и возврат прежней версии — на настоящем пользовательском systemd, как на узле
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: agent/go.mod, cache-dependency-path: agent/go.sum }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: python -m venv cp/.venv && cp/.venv/bin/pip install -q -e 'cp[dev]'
+      - run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) SYSTEMD=real
+          for _ in $(seq 20); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.5; done
+          python scripts/tests/test_self_update.py
   ui:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: ui } }

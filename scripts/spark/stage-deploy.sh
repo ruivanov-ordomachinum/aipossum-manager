@@ -38,10 +38,11 @@ ensure_stop_timeout
 stop_all
 
 echo "== сборка агента и UI в одноразовых контейнерах"
-# как и на Этапе 1 — от root внутри контейнера (dist/ и node_modules/ уже принадлежат root)
+# внутри контейнера — root, результат отдаём пользователю: иначе install.sh не сможет заменить эти каталоги
+ME=$(id -u):$(id -g)
 docker run --rm -v "$D/agent":/src -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.26.12 \
-  go build -ldflags "-X main.version=$VER+$REV" -o dist/dgx-agent ./cmd/dgx-agent
-docker run --rm -v "$D/ui":/src -w /src node:22 sh -c 'npm ci --no-audit --no-fund && npm run build'
+  sh -c "go build -ldflags '-X main.version=$VER+$REV' -o dist/dgx-agent ./cmd/dgx-agent && chown -R $ME dist"
+docker run --rm -v "$D/ui":/src -w /src node:22 sh -c "npm ci --no-audit --no-fund && npm run build && chown -R $ME dist node_modules"
 
 echo "== CP"
 [ -x .venv/bin/python ] || python3 -m venv .venv
