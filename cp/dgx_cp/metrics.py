@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .gateway import Runner, _docker
+from .gateway import Runner, _docker, inspect
 from .nodeaddr import node_host
 
 log = logging.getLogger("dgx_cp.metrics")
@@ -235,8 +235,7 @@ class Prometheus(threading.Thread):
                 tmp.chmod(0o644)
                 tmp.replace(p)
                 changed = True
-        r = self.run_docker(["inspect", CONTAINER])
-        c = json.loads(r.stdout)[0] if r.returncode == 0 else None
+        c = inspect(self.run_docker, CONTAINER)
         want = self.cfg.spec_hash()
         if c is None:
             action = "run"

@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 7a7a863 -->
+<!-- translated from docs/architecture.md @ 89246d6 -->
 > Übersetzung aus dem Englischen. Bei Abweichungen gilt der [englische Text](../../architecture.md).
 
 # Architektur
@@ -80,21 +80,28 @@ Benchmark erreichen sie über die Verbindung. Im LAN wird nichts Neues geöffnet
 - **Benutzer:** lokale Konten (argon2id) mit den Rollen Viewer, Operator und Admin. Das Dashboard nutzt ein
   HttpOnly-Session-Cookie, Skripte kurzlebige JWTs (`dgx-cp admin-token` auf dem Knoten). Anmeldeversuche sind begrenzt.
 - **Agenten:** eine Cluster-CA in der Steuerzentrale (`data/pki/`) stellt jedem Agenten ein Leaf-Zertifikat aus
-  (30 Tage, automatisch erneuert bei 80 %). Das Pairing nutzt einen Einmalcode von der Seite Nodes (15 Minuten). Ein
-  widerrufener Knoten wird bei jeder Verbindung abgewiesen. Ein Knoten, der länger als die Zertifikatslaufzeit aus
-  war, wird mit „Reconnect“ neu gekoppelt.
-- **HTTPS des Dashboards:** eine eigene lokale Root (`data/pki/web-ca.pem`), per NameConstraints auf private
-  Adressen, `localhost`, `.local` und den Knotennamen beschränkt. Vertrauen Sie ihr einmal auf Ihrem PC; das
-  Knotenzertifikat wird automatisch neu ausgestellt.
+  (30 Tage, automatisch erneuert bei 80 %). Das Pairing nutzt einen Einmalcode von der Seite Nodes (15 Minuten); der
+  Code selbst geht nie über das Netz, beide Seiten beweisen, dass sie ihn kennen. Ein widerrufener Knoten wird bei
+  jeder Verbindung abgewiesen. Ein Knoten, der länger als die Zertifikatslaufzeit aus war, wird mit „Reconnect“ neu
+  gekoppelt.
+- **HTTPS des Dashboards:** eine eigene lokale Root (`data/pki/web-ca.pem`), per NameConstraints auf die Namen des
+  Knotens, `localhost` und die Netze beschränkt, in denen der Knoten ist. Vertrauen Sie ihr einmal auf Ihrem PC; das
+  Knotenzertifikat wird automatisch neu ausgestellt. Stattdessen geht auch ein eigenes Zertifikat
+  (`DGX_CP_TLS_CERT`, `DGX_CP_TLS_KEY`).
 - **Gateway-Clients:** virtuelle LiteLLM-Schlüssel, angelegt und rotiert auf der Gateway-Seite. Auf `:4000` werden sie
   unverschlüsselt übertragen; im Netz ist `https://<knoten>:8443/gateway/v1` vorzuziehen.
 - **ComfyUI und MCP:** Dashboard-Anmeldung im Browser oder ein Agentenschlüssel je Instanz (`dgxk_…`), der nur die
   Batch-API und `/mcp` erreicht.
 - **Geheimnisse auf der Platte:** Hugging-Face-Tokens und andere Geheimnisse sind mit AES-GCM verschlüsselt
   (`data/keys/secrets.key`).
+- **Knotenregeln:** Der Agent prüft jeden Befehl gegen die eigenen Regeln des Knotens in `policy.json` (erlaubte
+  Ordner, Images, ob das Dashboard den Agenten aktualisieren darf). Schlüssel und die Dateien des Managers selbst sind
+  immer gesperrt.
+- **Sicherungen:** verschlüsselt mit einem [age](https://age-encryption.org)-Schlüssel, dessen geheimer Teil nicht
+  auf dem Knoten liegt (`dgx-cp backup-key new`).
 - **Releases:** Pakete sind vom Eigentümer signiert; vor einem Update per Klick prüft der Manager die Signatur.
 
-Lesen Sie [SECURITY.md](../../../SECURITY.md), bevor Sie einen Knoten in einem Netz freigeben, das Sie nicht kontrollieren.
+Lesen Sie [SECURITY.md](SECURITY.md), bevor Sie einen Knoten in einem Netz freigeben, das Sie nicht kontrollieren.
 
 ## Lebenszyklus eines Modells
 
@@ -106,7 +113,8 @@ Lesen Sie [SECURITY.md](../../../SECURITY.md), bevor Sie einen Knoten in einem N
 3. **Platzierung.** Der Scheduler wählt einen Knoten, der die Engine hat und genug freien Speicher (GB10 hat
    gemeinsamen Speicher; CUDA braucht *freien*, nicht *verfügbaren* Speicher, daher entfernt der Agent zuerst
    zwischengespeicherte Gewichtsdateien aus dem Page Cache). Bevorzugt wird der Knoten, der die Gewichte schon hat.
-4. **Start.** Der Agent startet den Container mit den erzeugten Argumenten, Mounts und JIT-Caches und meldet den
+4. **Start.** Der Agent prüft den Befehl gegen die `policy.json` des Knotens, startet den Container mit den erzeugten
+   Argumenten, Mounts und JIT-Caches (ohne zusätzliche Linux-Capabilities, mit `no-new-privileges`) und meldet den
    Zustand. Solange die Engine noch Kernel kompiliert, wird die Startfrist verlängert.
 5. **Betrieb.** Ein veröffentlichtes Modell erscheint im Gateway unter seinem öffentlichen Namen. Metriken gehen an Prometheus.
 6. **Umzug.** Sendet ein Knoten 30 Sekunden keinen Heartbeat, werden seine Modelle als `needs_relocation` markiert und
@@ -117,12 +125,15 @@ Lesen Sie [SECURITY.md](../../../SECURITY.md), bevor Sie einen Knoten in einem N
 ## Betrieb
 
 - **Installation und Aktualisierung:** `scripts/release.sh` baut ein Offline-Paket; `install.sh` installiert oder
-  aktualisiert es in `~/dgx` als systemd-Benutzerdienste. Siehe [install.md](../../install.md).
+  aktualisiert es in `~/dgx` als systemd-Benutzerdienste. Ein fehlgeschlagenes Update wird zurückgerollt. Siehe
+  [install.md](install.md).
 - **Updates per Klick:** Der Manager fragt einmal täglich bei GitHub nach einem neuen Release. Ein Admin aktualisiert
   auf der Seite Nodes; startet die neue Version nicht oder meldet sich der Agent nicht zurück, werden vorherige
   Version, Einstellungen und Registry wiederhergestellt. Agenten auf anderen Knoten werden auf derselben Seite
   aktualisiert und rollen sich selbst zurück.
-- **Sicherungen:** Registry und Gateway-Datenbank werden jede Nacht in `data/backups/` gesichert (14 werden behalten).
+- **Sicherungen:** Registry, Schlüssel, Cluster-CA und Gateway-Datenbank werden jede Nacht in `data/backups/`
+  gesichert (14 werden behalten) und verschlüsselt, sobald ein Sicherungsschlüssel gesetzt ist; `scripts/spark/restore.sh`
+  stellt sie wieder her. Siehe [install.md](install.md#backups).
 - **Offline-Kit:** `scripts/kit.py export|verify|import` kopiert Paket, Engine-Images, Gewichte und warme JIT-Caches
   auf ein externes Laufwerk und stellt sie auf einem Knoten ohne Internet wieder her.
 - **Knotennetzwerk:** WLAN- und IPv4-Einstellungen auf der Seite Nodes, angewendet unter einem

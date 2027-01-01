@@ -385,3 +385,22 @@ def test_gateway_v1_stops_reading_big_or_anonymous_body(client, app, tmp_path, m
     assert _asgi_post(app, parts, [key, (b"content-length", b"50000")]) == (400, 0)   # заявлено больше — не читаем
     assert _asgi_post(app, parts, []) == (401, 0)                                     # без ключа — не читаем
     assert _asgi_post(app, parts[:2], [key]) == (503, 2)                              # в пределах — дошло до шлюза
+
+
+def test_unanswered_inspect_is_not_a_missing_container(admin, app, tmp_path):
+    """CP останавливают посреди docker inspect (systemd гасит и дочерние процессы) или dockerd занят: контейнер на месте,
+    создавать его заново нельзя, а план обновления не должен обещать, что шлюз не затронут."""
+    (tmp_path / "gw").mkdir()
+    (tmp_path / "gw/gateway.env").write_text("LITELLM_MASTER_KEY=x\n")
+    calls = []
+
+    def docker(args):
+        calls.append(args[0])
+        return subprocess.CompletedProcess(args, -15, "", "")
+
+    gw = Gateway(app.state.db, GatewayConfig(image="litellm:1", host="127.0.0.1", port=4000, dir=tmp_path / "gw"), runner=docker)
+    with pytest.raises(RuntimeError, match="inspect"):
+        gw.tick()
+    with pytest.raises(RuntimeError, match="inspect"):
+        gw.plan()
+    assert calls == ["inspect", "inspect"]

@@ -8,6 +8,8 @@
 
 > 独立的社区项目。与 NVIDIA 无关联，未获 NVIDIA 认可或支持。“NVIDIA”和“DGX Spark”是 NVIDIA Corporation 的商标。
 
+**[在线试用演示](https://ruivanov-ordomachinum.github.io/aipossum-manager/)**：在浏览器中运行的真实仪表盘，使用两台 Spark 的虚构数据。无需安装。
+
 ## 功能
 
 - **仪表盘（英文/俄文，浅色/深色）：** 节点，GPU/CPU/内存/温度图表，每个模型的吞吐量，告警。

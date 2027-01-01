@@ -349,8 +349,8 @@ const routes_: [string, RegExp, H][] = [
     const p = { ...prefs(), ...b }; for (const k of Object.keys(p)) if (p[k] == null) delete p[k];
     localStorage.setItem("demo.prefs", JSON.stringify(p)); return me();
   }],
-  ["GET", /^\/about$/, () => ({ product: "AIPossum Manager (demo)", version: "0.4.2", commit: "demo", built_at: new Date(T0).toISOString(),
-    gateway_image: "ghcr.io/berriai/litellm:v1.115.1", comfy_port: 8444 })],
+  ["GET", /^\/about$/, () => ({ product: "AIPossum Manager (demo)", version: "0.4.3", commit: "demo", built_at: new Date(T0).toISOString(),
+    gateway_image: "ghcr.io/berriai/litellm:v1.115.1", comfy_port: 8444, comfy_host: "spark-1.local" })],
   ["GET", /^\/updates$/, UPD],
   ["PATCH", /^\/updates$/, UPD],
   ["POST", /^\/updates\/check$/, () => ({ ...UPD(), checked_at_ms: now() })],

@@ -47,6 +47,17 @@ def _docker(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=120, check=False)  # noqa: S603, S607 — docker из PATH, аргументы из конфига CP
 
 
+def inspect(run: Runner, name: str) -> dict | None:
+    """Контейнер; None — его точно нет. Нет ответа (dockerd занят, CP останавливают вместе с дочерним docker) — ошибка:
+    принять это за «контейнера нет» значило бы создавать его заново поверх работающего."""
+    r = run(["inspect", name])
+    if r.returncode == 0:
+        return json.loads(r.stdout)[0]
+    if "no such" in r.stderr.lower():
+        return None
+    raise RuntimeError(f"docker inspect {name}: {r.stderr.strip()[:500] or f'код {r.returncode}'}")
+
+
 def model_names(con: sqlite3.Connection) -> list[tuple[str, sqlite3.Row]]:
     """[(имя в шлюзе, модель)] для published-моделей, которые сейчас запущены (есть порт). needs_relocation с портом
     остаётся: агент пропал, а контейнер, возможно, жив — убирать модель из шлюза значило бы рестарт шлюза зря.
@@ -291,10 +302,7 @@ class Gateway(threading.Thread):
         cfg.log_dir.chmod(0o777)     # пользователь контейнера LiteLLM может быть не root; внутри только числа
 
     def _inspect(self) -> dict | None:
-        r = self.run_docker(["inspect", CONTAINER])
-        if r.returncode != 0:
-            return None
-        return json.loads(r.stdout)[0]
+        return inspect(self.run_docker, CONTAINER)
 
     def _ok(self, args: list[str]) -> None:
         r = self.run_docker(args)

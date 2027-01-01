@@ -9,6 +9,8 @@
 
 > 独立したコミュニティプロジェクトです。NVIDIA とは提携しておらず、NVIDIA による承認やサポートもありません。「NVIDIA」および「DGX Spark」は NVIDIA Corporation の商標です。
 
+**[ライブデモを試す](https://ruivanov-ordomachinum.github.io/aipossum-manager/)**：本物のダッシュボードを、2 台の Spark の架空データでブラウザー上で動かせます。インストールは不要です。
+
 ## 機能
 
 - **ダッシュボード（英語/ロシア語、ライト/ダーク）：** ノード、GPU/CPU/メモリ/温度のグラフ、モデルごとのスループット、アラート。

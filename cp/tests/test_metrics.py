@@ -56,7 +56,8 @@ def test_prometheus_config_and_reconcile(tmp_path):
     def docker(args):
         calls.append(args[0])
         if args[0] == "inspect":
-            return subprocess.CompletedProcess(args, 0 if state["c"] else 1, json.dumps([state["c"]]), "")
+            return subprocess.CompletedProcess(args, 0 if state["c"] else 1, json.dumps([state["c"]]),
+                                               "" if state["c"] else "Error: No such object: dgx-prometheus")
         if args[0] == "run":
             state["c"] = {"Config": {"Labels": {LABEL: args[args.index("--label") + 1].split("=", 1)[1]}},
                           "State": {"Running": True}}

@@ -79,9 +79,14 @@ if [ "$MODE" = container ]; then
   docker info 2>/dev/null | grep -qi nvidia || say "WARN: nvidia runtime не виден в docker info, пробую --gpus all"
   R[image]="$VLLM_IMAGE"
   say "pull $VLLM_IMAGE"
-  docker pull "$VLLM_IMAGE" >>"$LOG" 2>&1 || die "docker pull $VLLM_IMAGE (см. лог; для nvcr.io нужен docker login)"
+  docker image inspect "$VLLM_IMAGE" >/dev/null 2>&1 || docker pull "$VLLM_IMAGE" >>"$LOG" 2>&1 || die "docker pull $VLLM_IMAGE (см. лог; для nvcr.io нужен docker login)"
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  docker run -d --name "$NAME" --gpus all --ipc=host --ulimit memlock=-1 --entrypoint vllm \
+  # права — как у агента (rights() в agent/internal/runtime/runtime.go), каталоги кэшей JIT — как у моделей менеджера
+  mkdir -p "$HOME/.cache/flashinfer" "$HOME/.cache/vllm-jit"
+  docker run -d --name "$NAME" --gpus all --cap-drop ALL --security-opt no-new-privileges --shm-size 16g \
+    --cap-add DAC_OVERRIDE --cap-add FOWNER --entrypoint vllm \
+    -v "$HOME/.cache/flashinfer:/root/.cache/flashinfer" -v "$HOME/.cache/vllm-jit:/root/.cache/vllm" \
+    -e MAX_JOBS=2 -e NVCC_THREADS=1 \
     -p "127.0.0.1:$PORT:$PORT" -v "$HF_CACHE:/root/.cache/huggingface" \
     ${HF_TOKEN:+-e HF_TOKEN} \
     "$VLLM_IMAGE" \

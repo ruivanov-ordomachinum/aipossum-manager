@@ -223,13 +223,13 @@ async function chatStream(id: string, body: { messages: ChatMsg[]; max_tokens: n
 
 /** Сборка CP — подвал UI и сверка версий агентов на странице «Узлы». */
 export interface About { product: string; version: string; commit: string | null; built_at: string | null; gateway_image: string | null;
-  comfy_port?: number | null }
+  comfy_port?: number | null; comfy_host?: string | null }
 /** Ключ агента к ComfyUI (Bearer dgxk_…); key — только в ответе на создание. */
 export interface AccessKey { id: string; name: string; scope: "comfyui"; prefix: string; owner: string; created_at_ms: number;
   expires_at_ms: number | null; last_used_at_ms: number | null; key?: string }
 /** Адрес ComfyUI модели за прокси менеджера (свой HTTPS-порт на том же хосте, что дашборд). */
 export const comfyUrl = (about: About | null | undefined, name: string) =>
-  about?.comfy_port ? `https://${location.hostname}:${about.comfy_port}/${name}/` : null;
+  about?.comfy_port ? `https://${about.comfy_host || location.hostname}:${about.comfy_port}/${name}/` : null;
 export const isComfy = (engine?: string) => !!engine?.startsWith("comfyui");
 
 /** Агент собран из того же коммита, что CP? Агент докладывает «версия+коммит»; без коммита (старый агент, dev) — не судим. */

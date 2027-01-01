@@ -10,6 +10,8 @@ LiteLLM compatible con OpenAI con claves de API. También trae telemetría, aler
 > Proyecto comunitario independiente. No está afiliado a NVIDIA ni cuenta con su respaldo o soporte. «NVIDIA» y
 > «DGX Spark» son marcas comerciales de NVIDIA Corporation.
 
+**[Prueba la demo](https://ruivanov-ordomachinum.github.io/aipossum-manager/)**: el panel real en tu navegador, con datos inventados de dos Spark. No hay nada que instalar.
+
 ## Funciones
 
 - **Panel (EN/RU, claro/oscuro):** nodos, gráficos de GPU/CPU/memoria/temperatura, rendimiento por modelo, alertas.

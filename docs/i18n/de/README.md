@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 7a7a863 -->
+<!-- translated from public/README.md @ 86246cd -->
 > Übersetzung aus dem Englischen. Bei Abweichungen gilt der [englische Text](../../../README.md).
 
 # AIPossum Manager für NVIDIA DGX Spark
@@ -10,6 +10,8 @@ und eine Benchmark-Suite sind enthalten.
 
 > Unabhängiges Community-Projekt. Nicht mit NVIDIA verbunden und weder von NVIDIA unterstützt noch empfohlen.
 > „NVIDIA“ und „DGX Spark“ sind Marken der NVIDIA Corporation.
+
+**[Live-Demo ausprobieren](https://ruivanov-ordomachinum.github.io/aipossum-manager/)**: das echte Dashboard im Browser, mit erfundenen Daten von zwei Sparks. Keine Installation nötig.
 
 ## Funktionen
 
@@ -23,10 +25,10 @@ und eine Benchmark-Suite sind enthalten.
   Routen mit Fallback und ein Anfrageprotokoll.
 - **Chat und Benchmark:** Test-Chat (direkt oder über das Gateway, optional mit Websuche über Ihr eigenes SearXNG),
   Benchmarks für Geschwindigkeit, Needle-in-a-Haystack, Code-Tests in einer Sandbox, GSM8K, MMLU-Pro und IFEval.
-- **Betrieb:** Temperaturrichtlinie, nächtliche Sicherungen der Registry, ein Offline-Kit für Installationen ohne
-  Netz (`scripts/kit.py`), Updates von Manager und Agenten per Klick aus signierten Releases (eine defekte Version
-  wird zurückgerollt), Netzwerkeinstellungen der Knoten (WLAN/IPv4 mit automatischem Rollback), HTTPS im LAN mit
-  einer namensbeschränkten lokalen CA.
+- **Betrieb:** Temperaturrichtlinie, nächtliche Sicherungen (auf Wunsch verschlüsselt), ein Offline-Kit für
+  Installationen ohne Netz (`scripts/kit.py`), Updates von Manager und Agenten aus signierten Releases, über das
+  Dashboard oder die Konsole (eine defekte Version wird zurückgerollt), Netzwerkeinstellungen der Knoten (WLAN/IPv4 mit
+  automatischem Rollback), HTTPS im LAN mit einer namensbeschränkten lokalen CA.
 
 ## Voraussetzungen
 
@@ -52,13 +54,12 @@ Releases nach v0.4.0 bieten unter Assets zusätzlich ein fertiges Paket ohne Ima
 
 Das erste Administratorpasswort steht in `~/dgx/admin.pw` (0600). Das Dashboard läuft unter `https://localhost:8443`,
 das Gateway unter `http://localhost:4000/v1`; mit `--lan` ersetzen Sie `localhost` durch die Adresse des Knotens.
-Ohne `--lan` verwenden Sie einen Tunnel: `ssh -L 8443:127.0.0.1:8443 <user>@<knoten>`. Aktualisiert wird mit
-demselben Skript. Eigene Einstellungen gehören in `~/dgx/cp.local.env`.
+Ohne `--lan` verwenden Sie einen Tunnel: `ssh -L 8443:127.0.0.1:8443 <user>@<knoten>`. Aktualisiert wird mit demselben Skript; ein fehlgeschlagenes Update wird zurückgerollt. Eigene Einstellungen gehören in `~/dgx/cp.local.env`.
 
 Engine-Images werden nicht veröffentlicht. Bauen Sie sie auf dem Knoten, aus `docker/` oder mit
 `scripts/spark/vllm-update.py` und `scripts/spark/build-llamacpp.sh`, und fügen Sie sie dann auf der Seite Engines hinzu.
 
-Die vollständige Anleitung steht in [`docs/install.md`](../../install.md) (Englisch): Updates, ein zweiter Knoten,
+Die vollständige Anleitung steht in [install.md](install.md): Updates, ein zweiter Knoten,
 HTTPS-Vertrauen unter Windows und Installation ohne Netz.
 
 Interne Namen (Dienste `dgx-cp` und `dgx-agent`, `~/dgx`, Images `dgx-kit/*`) sind älter als der Name AIPossum und
@@ -91,7 +92,7 @@ bash scripts/gate0.sh               # Konsistenzprüfungen der Verträge
 
 ## Sicherheit
 
-Lesen Sie [SECURITY.md](../../../SECURITY.md), bevor Sie einen Knoten in einem Netz freigeben, das Sie nicht kontrollieren.
+Lesen Sie [SECURITY.md](SECURITY.md), bevor Sie einen Knoten in einem Netz freigeben, das Sie nicht kontrollieren.
 
 ## Dank
 

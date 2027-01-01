@@ -9,6 +9,8 @@ NVIDIA DGX Spark(GB10) 한 대 또는 두 대에서 LLM을 실행하고 서비�
 
 > 독립적인 커뮤니티 프로젝트입니다. NVIDIA와 제휴 관계가 없으며 NVIDIA의 보증이나 지원을 받지 않습니다. "NVIDIA"와 "DGX Spark"는 NVIDIA Corporation의 상표입니다.
 
+**[라이브 데모 체험](https://ruivanov-ordomachinum.github.io/aipossum-manager/)**: 실제 대시보드를 두 대의 Spark에 대한 가상 데이터로 브라우저에서 실행합니다. 설치가 필요 없습니다.
+
 ## 기능
 
 - **대시보드(영어/러시아어, 라이트/다크):** 노드, GPU/CPU/메모리/온도 그래프, 모델별 처리량, 알림.

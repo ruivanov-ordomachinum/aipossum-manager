@@ -69,9 +69,9 @@
 
 ## Узлы
 
-- **Добавить узел** даёт одноразовый код сопряжения для второго Spark (см. [install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link)).
+- **Добавить узел** даёт одноразовый код сопряжения для второго Spark (см. [install.md](install.md#a-second-node-two-sparks-direct-qsfp-link)).
 - **Переподключить** заново сопрягает узел, выключенный дольше срока его сертификата, сохраняя его идентичность.
-- **Сеть** меняет Wi-Fi и IPv4 с автоматическим откатом (см. [install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
+- **Сеть** меняет Wi-Fi и IPv4 с автоматическим откатом (см. [install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
 - **Версия менеджера** показывает установленную версию, проверяет новые выпуски и обновляет менеджер и агентов
   одной кнопкой с автоматическим откатом.
 

@@ -1,0 +1,32 @@
+# Publishes the interactive two-Spark demo (ui/demo, made-up data) to GitHub Pages.
+# Runs only in the public repository; Pages there is set to "GitHub Actions" as the source.
+name: demo-pages
+on:
+  push:
+    branches: [main]
+    paths: ["ui/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  build:
+    if: github.repository == 'ruivanov-ordomachinum/aipossum-manager'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci && npm run build:demo
+        working-directory: ui
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: ui/dist-demo }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

@@ -12,3 +12,7 @@ cd ui && npm run build:demo    # static files in ui/dist-demo (relative paths, f
 
 When an API response changes shape, update `mock.ts` so the demo keeps rendering. Unknown requests are logged in the
 console as `[demo] no mock for …`.
+
+In the public repository `.github/workflows/pages.yml` builds this on every push to main that touches `ui/` and
+publishes it to GitHub Pages (https://ruivanov-ordomachinum.github.io/aipossum-manager/). The workflow does nothing
+in other repositories.

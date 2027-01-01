@@ -11,6 +11,8 @@ benchmarks sont incluses.
 > Projet communautaire indépendant. Non affilié à NVIDIA, ni approuvé ni soutenu par NVIDIA. « NVIDIA » et
 > « DGX Spark » sont des marques de NVIDIA Corporation.
 
+**[Essayer la démo](https://ruivanov-ordomachinum.github.io/aipossum-manager/)** : le vrai tableau de bord dans votre navigateur, avec des données inventées de deux Spark. Rien à installer.
+
 ## Fonctionnalités
 
 - **Tableau de bord (EN/RU, clair/sombre) :** nœuds, graphiques GPU/CPU/mémoire/température, débit par modèle, alertes.

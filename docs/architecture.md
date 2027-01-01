@@ -77,15 +77,21 @@ Nothing new is opened on the LAN.
 - **Users:** local accounts (argon2id) with roles viewer, operator and admin. The dashboard uses an HttpOnly session
   cookie; scripts use short-lived JWTs (`dgx-cp admin-token` on the node). Login attempts are rate-limited.
 - **Agents:** a cluster CA inside the control plane (`data/pki/`) issues each agent a leaf certificate (30 days,
-  renewed automatically at 80%). Pairing uses a one-time code from the Nodes page (15 minutes). A revoked node is
+  renewed automatically at 80%). Pairing uses a one-time code from the Nodes page (15 minutes); the code never crosses the network, both sides
+  prove they know it. A revoked node is
   refused on every connect. A node that was off longer than its certificate lifetime is re-paired with "Reconnect".
-- **Dashboard HTTPS:** a separate local root (`data/pki/web-ca.pem`) limited by NameConstraints to private addresses,
-  `localhost`, `.local` and the node name. Trust it once on your PC; the node certificate is reissued automatically.
+- **Dashboard HTTPS:** a separate local root (`data/pki/web-ca.pem`) limited by NameConstraints to the node's names,
+  `localhost` and the networks the node is in. Trust it once on your PC; the node certificate is reissued
+  automatically. You can use your own certificate instead (`DGX_CP_TLS_CERT`, `DGX_CP_TLS_KEY`).
 - **Gateway clients:** LiteLLM virtual keys, created and rotated on the gateway page. On `:4000` they travel
   unencrypted; over a network prefer `https://<node>:8443/gateway/v1`.
 - **ComfyUI and MCP:** dashboard login in the browser, or a per-instance agent key (`dgxk_…`) that reaches only the
   batch API and `/mcp`.
 - **Secrets at rest:** Hugging Face tokens and other secrets are encrypted with AES-GCM (`data/keys/secrets.key`).
+- **Node policy:** the agent checks every command against the node's own rules in `policy.json` (allowed folders,
+  images, whether the dashboard may update the agent). Keys and the manager's own files are always closed.
+- **Backups:** encrypted with an [age](https://age-encryption.org) key whose secret part is not kept on the node
+  (`dgx-cp backup-key new`).
 - **Releases:** packages are signed by the owner; the manager verifies the signature before a one-click update.
 
 See [SECURITY.md](../SECURITY.md) before exposing a node to a network you don't control.
@@ -100,7 +106,8 @@ See [SECURITY.md](../SECURITY.md) before exposing a node to a network you don't 
 3. **Placement.** The scheduler picks a node that has the engine and enough free memory (GB10 unified memory;
    CUDA needs *free*, not *available*, memory, so the agent first drops cached weight files from the page cache). It prefers the node that
    already has the weights.
-4. **Start.** The agent starts the container with the generated arguments, mounts and JIT caches, and reports
+4. **Start.** The agent checks the command against the node's `policy.json`, starts the container with the generated
+   arguments, mounts and JIT caches (without extra Linux capabilities, with `no-new-privileges`), and reports
    health. The start deadline is extended while the engine is still compiling kernels.
 5. **Serve.** A published model appears in the gateway under its public name. Metrics go to Prometheus.
 6. **Relocation.** If a node stops sending heartbeats for 30 seconds, its models are marked `needs_relocation` and
@@ -111,11 +118,13 @@ See [SECURITY.md](../SECURITY.md) before exposing a node to a network you don't 
 ## Operations
 
 - **Install and upgrade:** `scripts/release.sh` builds an offline package; `install.sh` installs or upgrades it into
-  `~/dgx` as systemd user services. See [install.md](install.md).
+  `~/dgx` as systemd user services. An upgrade that fails is rolled back. See [install.md](install.md).
 - **One-click updates:** the manager checks GitHub once a day for a new release. An admin updates from the Nodes
   page; if the new version does not start or the agent does not reconnect, the previous version, settings and
   registry are restored. Agents on other nodes are updated from the same page and roll back on their own.
-- **Backups:** the registry and the gateway database are backed up nightly into `data/backups/` (14 kept).
+- **Backups:** the registry, keys, cluster CA and gateway database are backed up nightly into `data/backups/`
+  (14 kept), encrypted once a backup key is set; `scripts/spark/restore.sh` restores them. See
+  [install.md](install.md#backups).
 - **Offline kit:** `scripts/kit.py export|verify|import` copies a package, engine images, weights and warm JIT
   caches to an external drive and restores them on a node without internet.
 - **Node network:** Wi-Fi and IPv4 settings from the Nodes page, applied under a NetworkManager checkpoint that

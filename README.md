@@ -9,6 +9,8 @@ OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchma
 > Independent community project. Not affiliated with, endorsed or supported by NVIDIA. "NVIDIA" and "DGX Spark"
 > are trademarks of NVIDIA Corporation.
 
+**[Try the live demo](https://ruivanov-ordomachinum.github.io/aipossum-manager/)**: the real dashboard in your browser, running on made-up data from two Sparks. Nothing to install.
+
 ## Features
 
 - **Dashboard (EN/RU, light/dark):** nodes, GPU/CPU/memory/temperature charts, per-model throughput, alerts.
@@ -21,8 +23,8 @@ OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchma
   fallback and a request log.
 - **Chat and benchmark pages:** test chat (direct or via the gateway, optional web search through your own SearXNG),
   benchmarks for speed, needle-in-a-haystack, code tests in a sandbox, GSM8K, MMLU-Pro and IFEval.
-- **Operations:** thermal policy, nightly registry backups, an offline kit for air-gapped installs (`scripts/kit.py`),
-  one-click manager and agent updates from signed releases (a broken version is rolled back), node network settings
+- **Operations:** thermal policy, nightly backups (optionally encrypted), an offline kit for air-gapped installs (`scripts/kit.py`),
+  manager and agent updates from signed releases, from the dashboard or the console (a broken version is rolled back), node network settings
   (Wi-Fi/IPv4 with automatic rollback), HTTPS on the LAN with a name-constrained local CA.
 
 ## Requirements
@@ -49,7 +51,7 @@ Releases after v0.4.0 also have a ready-made package without images under Assets
 
 The first admin password is in `~/dgx/admin.pw` (0600). The dashboard is served at `https://localhost:8443` and
 the gateway at `http://localhost:4000/v1`; with `--lan`, replace `localhost` with the node's address. Without it, use a tunnel:
-`ssh -L 8443:127.0.0.1:8443 <user>@<node>`. Run the same script to upgrade. Your own settings go in `~/dgx/cp.local.env`.
+`ssh -L 8443:127.0.0.1:8443 <user>@<node>`. Run the same script to upgrade; a failed upgrade rolls back. Your own settings go in `~/dgx/cp.local.env`.
 
 Engine images are not published. Build them on the node, either from `docker/` or with
 `scripts/spark/vllm-update.py` and `scripts/spark/build-llamacpp.sh`, then add them on the Engines page.

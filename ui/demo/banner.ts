@@ -21,3 +21,16 @@ close.onclick = () => bar.remove();
 bar.appendChild(close);
 document.addEventListener("DOMContentLoaded", () => document.body.appendChild(bar));
 if (document.readyState !== "loading") document.body.appendChild(bar);
+
+// Ссылки на узел демо (ComfyUI на spark-1.local) никуда не ведут: вместо перехода — пояснение в полосе.
+const text = bar.firstChild?.textContent ?? "";
+document.addEventListener("click", (e) => {
+  const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+  if (!a || !a.hostname.endsWith(".local")) return;
+  e.preventDefault();
+  if (!bar.isConnected) document.body.appendChild(bar);
+  if (bar.firstChild) bar.firstChild.textContent = ru
+    ? "В настоящей установке здесь откроется ComfyUI на узле. "
+    : "In a real install this opens ComfyUI on the node. ";
+  setTimeout(() => { if (bar.firstChild) bar.firstChild.textContent = text; }, 5000);
+}, true);

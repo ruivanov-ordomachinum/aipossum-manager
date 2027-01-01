@@ -72,9 +72,9 @@ Images werden automatisch auf den anderen kopiert.
 
 ## Nodes
 
-- **Add node** liefert einen Einmal-Pairing-Code für den zweiten Spark (siehe [install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link)).
+- **Add node** liefert einen Einmal-Pairing-Code für den zweiten Spark (siehe [install.md](install.md#a-second-node-two-sparks-direct-qsfp-link)).
 - **Reconnect** koppelt einen Knoten neu, der länger als seine Zertifikatslaufzeit aus war, und behält seine Identität.
-- **Network** ändert WLAN- und IPv4-Einstellungen mit automatischem Rollback (siehe [install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
+- **Network** ändert WLAN- und IPv4-Einstellungen mit automatischem Rollback (siehe [install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
 - **Manager version** zeigt die installierte Version, prüft auf neue Releases und aktualisiert Manager und Agenten
   per Klick mit automatischem Rollback.
 
