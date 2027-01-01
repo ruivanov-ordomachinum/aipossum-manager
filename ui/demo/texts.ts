@@ -1,0 +1,73 @@
+// Тексты самого демо (полоса, заготовленный ответ чата) на десяти языках интерфейса.
+import { lang, type Lang } from "../src/i18n";
+
+type T = { bar: string; install: string; hide: string; comfy: string; think: string; reply: string };
+const CODE = "\n\n```python\nfrom openai import OpenAI\n" +
+  "client = OpenAI(base_url=\"https://spark-1.local:8443/gateway/v1\", api_key=\"sk-…\")\nprint(client.chat.completions.create(\n" +
+  "    model=\"qwen3\", messages=[{\"role\": \"user\", \"content\": \"Hello\"}]).choices[0].message.content)\n```";
+const reply = (head: string, body: string, items: string[]) =>
+  `${head}\n\n${body}\n\n${items.map((i) => `- ${i}`).join("\n")}${CODE}`;
+
+const TEXTS: Record<Lang, T> = {
+  en: { bar: "Demo: two DGX Spark nodes with made-up data. Nothing really runs. ", install: "Install the real thing", hide: "Hide",
+    comfy: "In a real install this opens ComfyUI on the node. ",
+    think: "The user is trying the demo. I'll explain what would really happen.",
+    reply: reply("This is a **demo**: no model is running, and this answer is canned.",
+      "In a real setup the manager sends your message straight to the engine container (vLLM or llama.cpp) on the node that serves the model, or through the LiteLLM gateway, and streams the tokens back. You would see:",
+      ["reasoning, for thinking models;", "tokens per second and context usage;", "web search results, when 🌐 is on and your own SearXNG runs on the node."]) },
+  ru: { bar: "Демо: два DGX Spark с вымышленными данными, ничего не запускается. ", install: "Установить по-настоящему", hide: "Скрыть",
+    comfy: "В настоящей установке здесь откроется ComfyUI на узле. ",
+    think: "Пользователь спрашивает в демо. Объясню, что происходит на самом деле.",
+    reply: reply("Это **демо**: модель не запущена, ответ заготовлен.",
+      "В настоящей установке менеджер отправляет сообщение прямо в контейнер движка (vLLM или llama.cpp) на узле модели или через шлюз LiteLLM и возвращает токены потоком. Вы бы увидели:",
+      ["рассуждения — у думающих моделей;", "скорость в токенах в секунду и заполнение контекста;", "результаты веб-поиска, если включён 🌐 и на узле работает свой SearXNG."]) },
+  de: { bar: "Demo: zwei DGX-Spark-Knoten mit erfundenen Daten. Nichts läuft wirklich. ", install: "Die echte Version installieren", hide: "Ausblenden",
+    comfy: "In einer echten Installation öffnet sich hier ComfyUI auf dem Knoten. ",
+    think: "Der Nutzer probiert die Demo aus. Ich erkläre, was wirklich passieren würde.",
+    reply: reply("Das ist eine **Demo**: Es läuft kein Modell, diese Antwort ist vorbereitet.",
+      "In einer echten Installation schickt der Manager Ihre Nachricht direkt an den Engine-Container (vLLM oder llama.cpp) auf dem Knoten des Modells oder über das LiteLLM-Gateway und streamt die Tokens zurück. Sie würden sehen:",
+      ["das Reasoning bei denkenden Modellen;", "Tokens pro Sekunde und die Kontextauslastung;", "Websuchergebnisse, wenn 🌐 an ist und Ihr eigenes SearXNG auf dem Knoten läuft."]) },
+  fr: { bar: "Démo : deux nœuds DGX Spark avec des données inventées. Rien ne tourne vraiment. ", install: "Installer la vraie version", hide: "Masquer",
+    comfy: "Dans une vraie installation, ceci ouvre ComfyUI sur le nœud. ",
+    think: "L’utilisateur essaie la démo. Je vais expliquer ce qui se passerait vraiment.",
+    reply: reply("Ceci est une **démo** : aucun modèle ne tourne, cette réponse est préparée à l’avance.",
+      "Dans une vraie installation, le gestionnaire envoie votre message directement au conteneur du moteur (vLLM ou llama.cpp) sur le nœud du modèle, ou via la passerelle LiteLLM, et renvoie les jetons en flux. Vous verriez :",
+      ["le raisonnement, pour les modèles qui réfléchissent ;", "les jetons par seconde et l’occupation du contexte ;", "les résultats de recherche web, quand 🌐 est activé et que votre propre SearXNG tourne sur le nœud."]) },
+  es: { bar: "Demo: dos nodos DGX Spark con datos inventados. Nada se ejecuta de verdad. ", install: "Instalar la versión real", hide: "Ocultar",
+    comfy: "En una instalación real, esto abre ComfyUI en el nodo. ",
+    think: "El usuario está probando la demo. Explicaré qué pasaría de verdad.",
+    reply: reply("Esto es una **demo**: no hay ningún modelo en marcha y esta respuesta está preparada.",
+      "En una instalación real, el gestor envía tu mensaje directamente al contenedor del motor (vLLM o llama.cpp) en el nodo del modelo, o a través de la pasarela LiteLLM, y devuelve los tokens en streaming. Verías:",
+      ["el razonamiento, en los modelos que piensan;", "los tokens por segundo y el uso del contexto;", "resultados de búsqueda web, cuando 🌐 está activado y tu propio SearXNG funciona en el nodo."]) },
+  it: { bar: "Demo: due nodi DGX Spark con dati inventati. Non gira niente davvero. ", install: "Installa la versione vera", hide: "Nascondi",
+    comfy: "In un’installazione vera, qui si apre ComfyUI sul nodo. ",
+    think: "L’utente sta provando la demo. Spiegherò cosa succederebbe davvero.",
+    reply: reply("Questa è una **demo**: nessun modello è in esecuzione e questa risposta è preparata.",
+      "In un’installazione vera il manager invia il tuo messaggio direttamente al container del motore (vLLM o llama.cpp) sul nodo del modello, o tramite il gateway LiteLLM, e restituisce i token in streaming. Vedresti:",
+      ["il ragionamento, per i modelli che pensano;", "i token al secondo e l’uso del contesto;", "i risultati della ricerca web, quando 🌐 è attivo e il tuo SearXNG gira sul nodo."]) },
+  pt: { bar: "Demo: dois nós DGX Spark com dados inventados. Nada roda de verdade. ", install: "Instalar a versão real", hide: "Ocultar",
+    comfy: "Numa instalação real, isto abre o ComfyUI no nó. ",
+    think: "O usuário está testando a demo. Vou explicar o que aconteceria de verdade.",
+    reply: reply("Isto é uma **demo**: nenhum modelo está rodando e esta resposta é pronta.",
+      "Numa instalação real, o gerenciador envia sua mensagem direto para o contêiner do motor (vLLM ou llama.cpp) no nó do modelo, ou pelo gateway LiteLLM, e devolve os tokens em streaming. Você veria:",
+      ["o raciocínio, nos modelos que pensam;", "tokens por segundo e uso do contexto;", "resultados de busca na web, quando 🌐 está ligado e seu próprio SearXNG roda no nó."]) },
+  zh: { bar: "演示：两台 DGX Spark 节点，数据均为虚构，没有任何东西真正运行。", install: "安装正式版", hide: "隐藏",
+    comfy: "在真实安装中，这里会打开节点上的 ComfyUI。",
+    think: "用户正在试用演示。我来解释真实情况下会发生什么。",
+    reply: reply("这是一个**演示**：没有模型在运行，这个回答是预先写好的。",
+      "在真实安装中，管理器会把你的消息直接发送到模型所在节点上的引擎容器（vLLM 或 llama.cpp），或经由 LiteLLM 网关发送，并以流式返回 token。你会看到：",
+      ["思考型模型的推理过程；", "每秒 token 数和上下文占用；", "网页搜索结果（开启 🌐 且节点上运行着你自己的 SearXNG 时）。"]) },
+  ja: { bar: "デモ：架空のデータを使った 2 台の DGX Spark ノードです。実際には何も動いていません。", install: "本物をインストール", hide: "閉じる",
+    comfy: "実際のインストールでは、ここでノード上の ComfyUI が開きます。",
+    think: "ユーザーがデモを試しています。実際に何が起きるかを説明します。",
+    reply: reply("これは**デモ**です。モデルは動いておらず、この回答はあらかじめ用意されたものです。",
+      "実際の環境では、マネージャーがメッセージをモデルのノード上のエンジンコンテナ（vLLM または llama.cpp）に直接、または LiteLLM ゲートウェイ経由で送り、トークンをストリーミングで返します。表示されるのは：",
+      ["思考型モデルの推論；", "毎秒トークン数とコンテキストの使用量；", "🌐 がオンでノード上に自前の SearXNG が動いているときの Web 検索結果。"]) },
+  ko: { bar: "데모: 가상 데이터를 쓰는 DGX Spark 노드 두 대입니다. 실제로 실행되는 것은 없습니다. ", install: "실제 버전 설치", hide: "숨기기",
+    comfy: "실제 설치에서는 여기서 노드의 ComfyUI가 열립니다. ",
+    think: "사용자가 데모를 써 보고 있습니다. 실제로 어떤 일이 일어나는지 설명하겠습니다.",
+    reply: reply("이것은 **데모**입니다. 실행 중인 모델은 없고 이 답변은 미리 준비된 것입니다.",
+      "실제 설치에서는 매니저가 메시지를 모델이 있는 노드의 엔진 컨테이너(vLLM 또는 llama.cpp)로 직접, 또는 LiteLLM 게이트웨이를 통해 보내고 토큰을 스트리밍으로 돌려줍니다. 볼 수 있는 것:",
+      ["생각하는 모델의 추론 과정;", "초당 토큰 수와 컨텍스트 사용량;", "🌐이 켜져 있고 노드에서 자체 SearXNG가 실행 중일 때의 웹 검색 결과."]) },
+};
+export const demoText = (): T => TEXTS[lang()] ?? TEXTS.en;

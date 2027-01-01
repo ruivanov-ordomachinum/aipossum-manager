@@ -1,3 +1,4 @@
+import { demoText } from "./texts";
 // Демо без сервера: подменяет fetch/XHR к /api/v1 ответами вымышленного кластера из двух DGX Spark.
 // Состояние живёт в памяти вкладки; ничего не запускается. Формы ответов — как в src/api.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -302,20 +303,10 @@ const benchRuns: Record<string, any[]> = {
 const activeBench: Record<string, any> = {};
 
 // ── чат ─────────────────────────────────────────────────────────────────────────────────────────────
-const REPLY_EN = "This is a **demo**: no model is running, and this answer is canned.\n\nIn a real setup the manager sends your message " +
-  "straight to the engine container (vLLM or llama.cpp) on the node that serves the model, or through the LiteLLM gateway, " +
-  "and streams the tokens back. You would see:\n\n- reasoning, for thinking models;\n- tokens per second and context usage;\n" +
-  "- web search results, when 🌐 is on and your own SearXNG runs on the node.\n\n```python\nfrom openai import OpenAI\n" +
-  "client = OpenAI(base_url=\"https://spark-1.local:8443/gateway/v1\", api_key=\"sk-…\")\nprint(client.chat.completions.create(\n" +
-  "    model=\"qwen3\", messages=[{\"role\": \"user\", \"content\": \"Hello\"}]).choices[0].message.content)\n```";
-const REPLY_RU = "Это **демо**: модель не запущена, ответ заготовлен.\n\nВ настоящей установке менеджер отправляет сообщение прямо в " +
-  "контейнер движка (vLLM или llama.cpp) на узле модели или через шлюз LiteLLM и возвращает токены потоком. Вы бы увидели:\n\n" +
-  "- рассуждения — у думающих моделей;\n- скорость в токенах в секунду и заполнение контекста;\n- результаты веб-поиска, если включён 🌐 и на узле работает свой SearXNG.";
 function chatResponse(body: any): Response {
-  const ru = (prefs().lang ?? (navigator.language.startsWith("ru") ? "ru" : "en")) === "ru";
-  const text = ru ? REPLY_RU : REPLY_EN;
-  const think = body?.reasoning && body.reasoning !== "off" ? (ru ? "Пользователь спрашивает в демо. Объясню, что происходит на самом деле." :
-    "The user is trying the demo. I'll explain what would really happen.") : "";
+  const T = demoText();
+  const text = T.reply;
+  const think = body?.reasoning && body.reasoning !== "off" ? T.think : "";
   const parts = [...(think ? think.split(/(?<= )/).map((r) => ({ reasoning: r })) : []), ...text.split(/(?<= )/).map((c) => ({ content: c }))];
   const enc = new TextEncoder();
   const stream = new ReadableStream({
