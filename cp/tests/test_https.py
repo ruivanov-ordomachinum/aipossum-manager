@@ -93,7 +93,7 @@ def test_new_root_is_limited_to_this_node(tmp_path, monkeypatch):
     assert _permitted(tmp_path) == {"gx10-0a1b", "gx10-0a1b.local", "localhost", "my.spark", "127.0.0.0/8", "192.168.1.0/24",
                                     "10.10.10.0/30", "172.20.0.9/32"}
     assert pki.not_covered(tmp_path, names) == []
-    assert web_cert(tmp_path, [*names, "192.168.1.77"], NETS)[2] is True        # DHCP в той же сети — корень прежний
+    assert web_cert(tmp_path, [*names, "192.168.1.88"], NETS)[2] is True        # DHCP в той же сети — корень прежний
     assert pki.not_covered(tmp_path, [*names, "192.168.50.3", "8.8.8.8"]) == ["192.168.50.3"]   # другая сеть: нужен новый корень
 
 
