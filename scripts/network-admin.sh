@@ -4,21 +4,33 @@
 #   bash network-admin.sh on      — включить (sudo)
 #   bash network-admin.sh off     — выключить (sudo)
 #   bash network-admin.sh status  — что сейчас разрешено
-# Разрешаются только действия NetworkManager (соединения, Wi-Fi, checkpoint с откатом) — не sudo и не systemd.
+#   bash network-admin.sh rule    — показать правило, ничего не меняя
+# Разрешаются четыре действия NetworkManager: поднять соединение, изменить системный профиль, checkpoint с откатом и
+# поиск сетей Wi-Fi. Остальное (имя узла, выключение сети, точка доступа, сон), sudo и systemd — нет.
+# До 0.4.2 правило разрешало все действия NetworkManager: чтобы сузить его, выполните «on» ещё раз.
 set -euo pipefail
 RULE=/etc/polkit-1/rules.d/50-dgx-network.rules
 U=${DGX_NET_USER:-$USER}
-case "${1:-status}" in
-  on)
-    [ "$U" != root ] || { echo "запускайте от пользователя системы, не от root"; exit 2; }
-    sudo tee "$RULE" >/dev/null <<RULES
+rule() {
+  cat <<RULES
 // DGX Spark Manager: агент ($U) меняет сеть узла из UI. Удалить: bash network-admin.sh off
 polkit.addRule(function(action, subject) {
-  if (subject.user == "$U" && action.id.indexOf("org.freedesktop.NetworkManager.") == 0) {
+  var allowed = ["org.freedesktop.NetworkManager.network-control",
+                 "org.freedesktop.NetworkManager.settings.modify.system",
+                 "org.freedesktop.NetworkManager.checkpoint-rollback",
+                 "org.freedesktop.NetworkManager.wifi.scan"];
+  if (subject.user == "$U" && allowed.indexOf(action.id) >= 0) {
     return polkit.Result.YES;
   }
 });
 RULES
+}
+[[ "$U" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "недопустимое имя пользователя: $U"; exit 2; }
+case "${1:-status}" in
+  rule) rule ;;
+  on)
+    [ "$U" != root ] || { echo "запускайте от пользователя системы, не от root"; exit 2; }
+    rule | sudo tee "$RULE" >/dev/null
     sudo chmod 644 "$RULE"
     sudo systemctl reload polkit 2>/dev/null || sudo systemctl restart polkit
     sleep 1
@@ -36,5 +48,5 @@ RULES
     else echo "правило: каталог $(dirname "$RULE") закрыт для чтения — смотрите права ниже (yes = включено)"; fi
     nmcli -t general permissions | grep -E 'network-control|settings.modify.system|checkpoint-rollback|wifi.scan' || true
     ;;
-  *) echo "использование: $0 on|off|status"; exit 2 ;;
+  *) echo "использование: $0 on|off|status|rule"; exit 2 ;;
 esac

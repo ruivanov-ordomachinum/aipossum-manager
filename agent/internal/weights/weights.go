@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -153,7 +154,7 @@ func (f *Fetcher) siblings(ctx context.Context, w *pb.WeightsSpec) ([]sibling, e
 	}
 	resp, err := f.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HF API недоступен: %w", err)
+		return nil, fmt.Errorf("HF API недоступен: %w", hideQuery(err))
 	}
 	defer resp.Body.Close()
 	switch {
@@ -220,7 +221,7 @@ func (f *Fetcher) download(ctx context.Context, dir string, fl File, token strin
 		return fmt.Errorf("недопустимое имя файла")
 	}
 	dst := filepath.Join(dir, filepath.FromSlash(clean))
-	if fl.Size > 0 && existing(dst, fl.Size) == fl.Size {
+	if st, err := os.Stat(dst); err == nil && fl.Size > 0 && st.Size() == fl.Size {
 		return nil // уже скачан целиком (маркера каталога ещё нет — прошлую загрузку прервали)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -233,6 +234,21 @@ func (f *Fetcher) download(ctx context.Context, dir string, fl File, token strin
 	}
 	for attempt := 0; ; attempt++ {
 		err := f.get(ctx, fl.URL, part, &off, token, hf, p)
+		if errors.Is(err, errRange) {
+			// .part не короче файла на сервере. Целиком он, только если сошёлся размер (или дальше проверит sha256);
+			// иначе это остаток другого файла — качаем заново.
+			var re rangeError
+			_ = errors.As(err, &re)
+			if off == re.total || off == fl.Size || (re.total < 0 && fl.Size == 0 && fl.SHA256 != "") {
+				break
+			}
+			if err := os.Remove(part); err != nil {
+				return err
+			}
+			p.add(-off)
+			off = 0
+			continue
+		}
 		if err == nil {
 			break
 		}
@@ -262,6 +278,27 @@ func (f *Fetcher) download(ctx context.Context, dir string, fl File, token strin
 }
 
 var errFatal = errors.New("загрузка невозможна")
+var errRange = errors.New("HTTP 416")
+
+// rangeError — 416: total — размер файла на сервере из Content-Range, −1 — не сообщил.
+type rangeError struct{ total int64 }
+
+func (e rangeError) Error() string        { return errRange.Error() }
+func (e rangeError) Is(target error) bool { return target == errRange }
+
+// hideQuery — ошибка HTTP-клиента без параметров адреса: в них бывают ключи и подписи CDN, а текст ошибки уходит
+// в журнал операций.
+func hideQuery(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	addr := "адрес скрыт"
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		addr = u.Scheme + "://" + u.Host + u.Path
+	}
+	return fmt.Errorf("%s %q: %w", ue.Op, addr, ue.Err)
+}
 
 func (f *Fetcher) get(ctx context.Context, u, part string, off *int64, token string, hf bool, p *meter) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -280,7 +317,7 @@ func (f *Fetcher) get(ctx context.Context, u, part string, off *int64, token str
 	}
 	resp, err := f.Client.Do(req)
 	if err != nil {
-		return err
+		return hideQuery(err)
 	}
 	defer resp.Body.Close()
 	flags := os.O_WRONLY | os.O_CREATE
@@ -292,7 +329,16 @@ func (f *Fetcher) get(ctx context.Context, u, part string, off *int64, token str
 		p.add(-*off)
 		*off = 0
 	case http.StatusRequestedRangeNotSatisfiable:
-		return nil // .part уже полный
+		if *off == 0 {
+			return fmt.Errorf("%w: HTTP %d", errFatal, resp.StatusCode)
+		}
+		total := int64(-1)
+		if _, v, ok := strings.Cut(resp.Header.Get("Content-Range"), "*/"); ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				total = n
+			}
+		}
+		return rangeError{total}
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 		return fmt.Errorf("%w: HTTP %d", errFatal, resp.StatusCode)
 	default:

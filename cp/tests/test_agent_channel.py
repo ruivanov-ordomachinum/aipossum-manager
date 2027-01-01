@@ -159,3 +159,48 @@ def test_rotate_credential(admin, app):
         a = Agent(pb_grpc.NodeChannelStub(ch), node_id)
         assert a.hello().welcome.accepted
         a.close()
+
+
+def _rpc(app, key, cert, ca):
+    """Узел с этим сертификатом принимают? (RotateCredential — самый короткий вызов под allowlist)"""
+    k2 = ec.generate_private_key(ec.SECP256R1())
+    with _channel(app, key, cert, ca) as ch:
+        try:
+            r = pb_grpc.NodeChannelStub(ch).RotateCredential(pb.RotateCredentialRequest(public_key_pem=_pem_pub(k2)))
+        except grpc.RpcError as e:
+            assert e.code() == grpc.StatusCode.PERMISSION_DENIED
+            return None
+    return k2, r.leaf_cert_pem
+
+
+def _repair(admin, app, node_id):
+    """Переподключение узла через минуту после выпуска прежних сертификатов."""
+    t = admin.post(f"/api/v1/nodes/{node_id}/repair").json()
+    key = ec.generate_private_key(ec.SECP256R1())
+    p = admin.post("/api/v1/pair", json={"pairing_code": t["pairing_code"], "public_key_pem": _pem_pub(key)}).json()
+    app.state.db.execute("UPDATE node SET paired_at_ms=paired_at_ms+60000 WHERE id=?", (node_id,))
+    return key, p
+
+
+def test_old_certificates_rejected_after_repair(admin, app):
+    node_id, key, p = _pair(admin)
+    rotated = _rpc(app, key, p["cert_pem"], p["ca_pem"])
+    assert rotated
+    key2, p2 = _repair(admin, app, node_id)
+    assert _rpc(app, key, p["cert_pem"], p["ca_pem"]) is None              # сертификат первого сопряжения
+    assert _rpc(app, *rotated, p["ca_pem"]) is None                        # выпущенный ротацией до переподключения
+    with _channel(app, key, p["cert_pem"], p["ca_pem"]) as ch:
+        with pytest.raises(grpc.RpcError) as e:
+            Agent(pb_grpc.NodeChannelStub(ch), node_id).hello()
+        assert e.value.code() == grpc.StatusCode.PERMISSION_DENIED
+    assert _rpc(app, key2, p2["cert_pem"], p2["ca_pem"])
+
+
+def test_certificates_since_pairing_stay_valid(admin, app):
+    """Соединение живёт со своим первым сертификатом сутками, а ответ на ротацию мог потеряться по дороге:
+    ни то ни другое не должно отключить узел."""
+    node_id, key, p = _pair(admin)
+    first = _rpc(app, key, p["cert_pem"], p["ca_pem"])
+    lost = _rpc(app, key, p["cert_pem"], p["ca_pem"])                      # то же соединение, вторая ротация
+    assert first and lost
+    assert _rpc(app, *first, p["ca_pem"])                                  # новый сертификат не получен — вернулся с прежним

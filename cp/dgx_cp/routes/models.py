@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -545,8 +546,17 @@ def fit(model_id: str, request: Request, _: Principal = require("viewer")) -> di
     return r
 
 
+_start_lock = threading.Lock()
+
+
 def start_model(st, m: sqlite3.Row, node_id: str | None, reason: str = "запуск") -> dict:
-    """Размещение и старт (API и перенос). st — app.state."""
+    """Размещение и старт (API и перенос). st — app.state. По одному: между проверкой статуса, памяти и порта и записью
+    «queued» другой старт занял бы тот же порт или ту же память."""
+    with _start_lock:
+        return _start_model(st, get_model(st.db, m["id"]), node_id, reason)
+
+
+def _start_model(st, m: sqlite3.Row, node_id: str | None, reason: str) -> dict:
     con = st.db
     if m["status"] in ACTIVE:
         raise ApiError("conflict", "модель уже запущена или запускается", {"status": m["status"]})
@@ -603,7 +613,8 @@ def start_model(st, m: sqlite3.Row, node_id: str | None, reason: str = "запу
     port = m["port"] if back else _alloc(con, target)
     with tx(con):
         transition(con, m["id"], "queued", f"{reason} на узле {target}", node_id=target, port=port, error_message=None)
-    oid = submit_and_flush(st.dispatcher, "start", target, {"model_id": m["id"], "port": port})
+        oid = st.dispatcher.submit("start", target, {"model_id": m["id"], "port": port})
+    st.dispatcher.flush(target, oid)
     return get_op(con, oid)
 
 

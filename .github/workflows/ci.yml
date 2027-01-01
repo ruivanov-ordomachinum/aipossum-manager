@@ -75,6 +75,8 @@ jobs:
         run: scripts/e2e_stage1.sh
       - name: install.sh — установка, обрыв, обновление, удаление
         run: python scripts/tests/test_install.py
+      - name: скрипты узла — правило polkit, импорт комплекта, сканер
+        run: python scripts/tests/test_scripts.py
       - name: обновление агента кнопкой, с возвратом (настоящий пользовательский systemd, как на узле)
         run: |
           sudo loginctl enable-linger "$USER"

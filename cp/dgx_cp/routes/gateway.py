@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import urllib.error
 import uuid
@@ -21,6 +22,7 @@ from ..gateway import env_value
 from ..models import get_model
 from ._common import compact, db
 
+log = logging.getLogger("dgx_cp.gateway")
 router = APIRouter(prefix="/gateway", tags=["gateway"])
 _SLUG = r"^[a-z0-9-]{1,64}$"
 
@@ -90,6 +92,7 @@ def unpublish(name: str, request: Request, _: Principal = require("operator")) -
 
 
 # ── ключи ────────────────────────────────────────────────────────────────
+OLD_KEY = " (старый)"         # прежний ключ после ротации
 ROTATE_GRACE = "1h"           # старый секрет после ротации действует ещё час (openapi: grace 3600 с)
 
 
@@ -187,17 +190,33 @@ def revoke_key(key_id: str, request: Request, _: Principal = require("admin")) -
 @router.post("/keys/{key_id}/rotate")
 def rotate_key(key_id: str, request: Request, p: Principal = require("admin")) -> dict:
     """Новый секрет с тем же именем и моделями; старый переименовывается и истекает через час (grace) — клиент
-    успевает перейти. Ротация в LiteLLM (/key/regenerate) — платная функция, поэтому так."""
+    успевает перейти. Ротация в LiteLLM (/key/regenerate) — платная функция, поэтому так.
+    Срок старому ставится последним: при сбое на любом шаге у клиента остаётся рабочий ключ."""
     api = _admin(request)
     old = _find(api, key_id)
     name, models, now = old.get("key_alias") or old.get("key_name") or "key", old.get("models") or [], now_ms()
-    if (old.get("key_alias") or "").endswith(" (старый)"):
-        raise ApiError("conflict", "это уже старый ключ после ротации — ротируйте новый")
-    _call(api.update_key, key_id, key_alias=f"{name} (старый)", duration=ROTATE_GRACE)
-    r = _call(api.generate_key, name, models, {"dgx_created_by": p.username, "dgx_rotated_at_ms": now,
-                                               "dgx_rotated_from": key_id})
-    return compact({"id": _new_id(api, r, name), "name": name, "scopes": models, "key": r["key"],
-                    "created_at_ms": now})
+    if name.endswith(OLD_KEY):
+        if old.get("expires"):
+            raise ApiError("conflict", "это уже старый ключ после ротации — ротируйте новый")
+        name = name.removesuffix(OLD_KEY)           # прошлая ротация прервалась до нового ключа — доводим до конца
+        if any(k.get("key_alias") == name for k in _call(api.list_keys)):
+            raise ApiError("conflict", "это уже старый ключ после ротации — ротируйте новый")
+    _call(api.update_key, key_id, key_alias=name + OLD_KEY)     # имена в LiteLLM уникальны — сначала освободить
+    new_id = None
+    try:
+        r = _call(api.generate_key, name, models, {"dgx_created_by": p.username, "dgx_rotated_at_ms": now,
+                                                   "dgx_rotated_from": key_id})
+        new_id = _new_id(api, r, name)
+        _call(api.update_key, key_id, duration=ROTATE_GRACE)
+    except ApiError:
+        for undo in ([lambda: api.delete_key(new_id)] if new_id else []) + [
+                lambda: api.update_key(key_id, key_alias=name)]:
+            try:
+                _call(undo)
+            except ApiError as e:
+                log.warning("ротация ключа %s: вернуть как было не удалось: %s", name, e.message)
+        raise
+    return compact({"id": new_id, "name": name, "scopes": models, "key": r["key"], "created_at_ms": now})
 
 
 # ── маршруты (RT-25) ─────────────────────────────────────────────────────

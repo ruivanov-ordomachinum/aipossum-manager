@@ -3,6 +3,8 @@
 import json
 import subprocess
 
+import pytest
+
 from dgx_cp.gateway import CONTAINER, LABEL, Gateway, GatewayConfig, render_config
 
 from .test_models import _create
@@ -313,3 +315,73 @@ def test_router_cooldown_off_by_default(app):
     with tx(con):
         con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('gateway_cooldowns', '1')")
     assert json.loads(render_config(con))["router_settings"] == {"disable_cooldowns": False}
+
+
+def _keys_api(app, tmp_path, api):
+    cfg = GatewayConfig(image="litellm:test", host="127.0.0.1", port=4000, dir=tmp_path / "gw")
+    app.state.gateway = Gateway(app.state.db, cfg, runner=FakeDocker(), admin=api)
+    cfg.env_file.write_text("LITELLM_MASTER_KEY=k1\nDATABASE_URL=postgresql://x\n")
+    return api
+
+
+@pytest.mark.parametrize("broken", ["generate_key", "update_key:duration"])
+def test_failed_rotation_leaves_old_key_working(admin, app, tmp_path, broken):
+    """LiteLLM отказал посреди ротации: у клиента остаётся прежний ключ под прежним именем и без срока."""
+    api = _keys_api(app, tmp_path, FakeKeys())
+    api.generate_key("ci", [], {})
+    name, _, field = broken.partition(":")
+    real = getattr(api, name)
+
+    def fail(*a, **kw):
+        if not field or field in kw:
+            raise OSError("connection reset")
+        return real(*a, **kw)
+    setattr(api, name, fail)
+    assert admin.post("/api/v1/gateway/keys/hash1/rotate").status_code == 503
+    assert [(k["token"], k["key_alias"], k.get("expires")) for k in api.list_keys()] == [("hash1", "ci", None)]
+    setattr(api, name, real)
+    assert admin.post("/api/v1/gateway/keys/hash1/rotate").status_code == 200
+    assert api.vkeys["hash1"]["expires"]
+
+
+def test_rotation_can_be_repeated_after_interruption(admin, app, tmp_path):
+    """Менеджер упал между переименованием и новым ключом: старый без срока — ротация доводится до конца."""
+    api = _keys_api(app, tmp_path, FakeKeys())
+    api.generate_key("ci (старый)", [], {})
+    r = admin.post("/api/v1/gateway/keys/hash1/rotate")
+    assert r.status_code == 200 and r.json()["name"] == "ci"
+    assert sorted(k["key_alias"] for k in api.list_keys()) == ["ci", "ci (старый)"] and api.vkeys["hash1"]["expires"]
+
+
+def _asgi_post(app, chunks, headers):
+    """POST /gateway/v1 в обход TestClient (он шлёт тело одним куском) → (статус, сколько кусков прочитано)."""
+    import asyncio
+    sent, got = [0], []
+
+    async def receive():
+        if sent[0] == len(chunks):
+            return {"type": "http.request", "body": b"", "more_body": False}
+        sent[0] += 1
+        return {"type": "http.request", "body": chunks[sent[0] - 1], "more_body": True}
+
+    async def send(m):
+        got.append(m)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+             "path": "/gateway/v1/chat/completions", "raw_path": b"/gateway/v1/chat/completions", "query_string": b"",
+             "headers": [(b"host", b"localhost"), *headers], "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 80),
+             "root_path": ""}
+    asyncio.run(app(scope, receive, send))
+    return got[0]["status"], sent[0]
+
+
+def test_gateway_v1_stops_reading_big_or_anonymous_body(client, app, tmp_path, monkeypatch):
+    from dgx_cp.routes import gateway_proxy
+    monkeypatch.setattr(gateway_proxy, "MAX_BODY", 2500)
+    app.state.gateway = Gateway(app.state.db, GatewayConfig(image="x", host="127.0.0.1", port=1, dir=tmp_path / "gw"),
+                                runner=FakeDocker())
+    key = (b"authorization", b"Bearer sk-client")
+    parts = [b"x" * 1000] * 50
+    assert _asgi_post(app, parts, [key]) == (400, 3)                                  # без Content-Length — по счёту
+    assert _asgi_post(app, parts, [key, (b"content-length", b"50000")]) == (400, 0)   # заявлено больше — не читаем
+    assert _asgi_post(app, parts, []) == (401, 0)                                     # без ключа — не читаем
+    assert _asgi_post(app, parts[:2], [key]) == (503, 2)                              # в пределах — дошло до шлюза

@@ -226,3 +226,63 @@ func TestTokenStaysWithItsHost(t *testing.T) {
 		}
 	}
 }
+
+// Сервер отвечает 416, когда .part не короче файла: «целиком» это только при совпадении размера.
+func TestRangeNotSatisfiable(t *testing.T) {
+	body := "gguf-bytes"
+	for _, c := range []struct {
+		name, part, total string
+		size              int64
+		ok                bool
+	}{
+		{"полный", body, "bytes */10", 0, true},
+		{"полный, размер знает только CP", body, "", 10, true},
+		{"чужой хвост", "old-and-longer-bytes", "bytes */10", 0, false},
+		{"размер неизвестен никому", "garbage-of-any-length", "", 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Range") == "" {
+					_, _ = w.Write([]byte(body))
+					return
+				}
+				if c.total != "" {
+					w.Header().Set("Content-Range", c.total)
+				}
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			}))
+			defer srv.Close()
+			p := filepath.Join(t.TempDir(), "m.gguf")
+			if err := os.WriteFile(p+".part", []byte(c.part), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			w := &pb.WeightsSpec{SourceKind: "url", Url: srv.URL + "/m.gguf", LocalPath: p, SizeBytes: c.size}
+			if err := fetcher(srv).Ensure(context.Background(), w, nil); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(p); string(b) != body {
+				t.Fatalf("содержимое: %q", b)
+			}
+		})
+	}
+}
+
+// Ошибка сети уходит в журнал операций: адрес в ней — без параметров, в том числе после редиректа на CDN.
+func TestNetworkErrorHidesQuery(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/cdn/file?X-Sig=s3cret-cdn", http.StatusFound)
+			return
+		}
+		c, _, _ := w.(http.Hijacker).Hijack()
+		c.Close()
+	}))
+	defer srv.Close()
+	for _, u := range []string{"/m.gguf?sig=s3cret-url", "/redirect?sig=s3cret-url"} {
+		var off int64
+		err := fetcher(srv).get(context.Background(), srv.URL+u, filepath.Join(t.TempDir(), "p"), &off, "", false, &meter{})
+		if err == nil || strings.Contains(err.Error(), "s3cret") || !strings.Contains(err.Error(), "127.0.0.1") {
+			t.Fatalf("%s: %v", u, err)
+		}
+	}
+}

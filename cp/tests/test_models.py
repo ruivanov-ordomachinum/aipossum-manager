@@ -56,6 +56,9 @@ def test_create_and_budget(admin):
     ({"weights": {"source_kind": "hf", "hf": {"repo": "a/b", "token_name": "nope"}}}, 422),
     ({"weights": {"source_kind": "url", "url": {"url": "ftp://x/y.gguf"}}}, 400),
     ({"weights": {"source_kind": "url", "url": {"url": "https://u:p@x/y"}}}, 400),
+    ({"weights": {"source_kind": "url", "url": {"url": "https://x/y?token=abc"}}}, 400),
+    ({"weights": {"source_kind": "url", "url": {"url": "https://x/y?access_token=abc"}}}, 400),
+    ({"weights": {"source_kind": "url", "url": {"url": "https://x/y?Api-Key=abc"}}}, 400),
     ({"speculative": {"model": "/srv/draft"}}, 400),
 ])
 def test_validation(admin, over, code):
@@ -524,3 +527,44 @@ def test_env_install_progress_and_cancel(admin, app):
         assert admin.get("/api/v1/engines/vllm/0.30.0").json()["status"] == "error"
     finally:
         n.close()
+
+
+def test_parallel_starts_get_different_ports(admin, app, monkeypatch):
+    from dgx_cp.routes import models as rm
+
+    from .racing import both, meet
+    n = Node(admin, app)
+    try:
+        ids = [_create(admin, name=x, aliases=[], kv_cache_bytes=GiB).json()["id"] for x in ("a-model", "b-model")]
+        monkeypatch.setattr(rm, "_alloc", meet(rm._alloc))
+        rows = [rm.get_model(app.state.db, i) for i in ids]
+        ops = both(*(lambda r=r: rm.start_model(app.state, r, None) for r in rows))
+        assert sorted(o["payload"]["port"] for o in ops) == [18000, 18001]
+    finally:
+        n.close()
+
+
+def test_parallel_starts_of_one_model_start_it_once(admin, app, monkeypatch):
+    from dgx_cp.errors import ApiError
+    from dgx_cp.routes import models as rm
+
+    from .racing import both, meet
+    n = Node(admin, app)
+    try:
+        m = rm.get_model(app.state.db, _create(admin).json()["id"])
+        monkeypatch.setattr(rm, "_alloc", meet(rm._alloc))
+        res = both(*[lambda: rm.start_model(app.state, m, None)] * 2)
+        assert [x.code for x in res if isinstance(x, ApiError)] == ["conflict"], res
+        assert app.state.db.execute("SELECT count(*) FROM operation WHERE kind='start'").fetchone()[0] == 1
+    finally:
+        n.close()
+
+
+def test_env_install_on_offline_node_changes_nothing(admin, app):
+    node_id, _, _ = _pair(admin)
+    con = app.state.db
+    before = [tuple(r) for r in con.execute("SELECT key, status, image FROM environment ORDER BY key")]
+    for v, image in (("0.29-gb10", "other/image:1"), ("9.9-new", "some/image:9")):
+        r = admin.post(f"/api/v1/engines/vllm/{v}/install", json={"node_ids": [node_id], "image": image})
+        assert r.status_code == 409, r.text
+    assert [tuple(r) for r in con.execute("SELECT key, status, image FROM environment ORDER BY key")] == before

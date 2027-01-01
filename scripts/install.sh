@@ -650,5 +650,5 @@ else
 fi
 echo
 echo "    свои настройки CP: $DIR/cp.local.env (обновление его не меняет), затем systemctl --user restart $CPU"
-echo "    сеть узла из UI (Wi-Fi/IPv4): один раз bash $DIR/scripts/network-admin.sh on (sudo)"
+echo "    по желанию — менять сеть узла (Wi-Fi/IPv4) из UI: bash $DIR/scripts/network-admin.sh on (sudo, один раз; без него — только просмотр)"
 echo "    журналы: journalctl --user -u $CPU -u $AGU; остановить и убрать: bash install.sh --uninstall --dir $DIR${SUFFIX:+ --suffix $SUFFIX}"

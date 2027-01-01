@@ -7,7 +7,7 @@
 ```bash
 # на Spark
 bash scripts/spark/vllm_smoke.sh container   # vllm/vllm-openai:v0.30.0, как в прототипе (по умолчанию)
-bash scripts/spark/vllm_smoke.sh venv        # uv venv + pip vllm (aarch64 wheels)
+bash scripts/spark/vllm_smoke.sh venv        # python3 -m venv + pip vllm (aarch64 wheels)
 
 # с ПК, без копирования репозитория на Spark
 scp scripts/spark/vllm_smoke.sh user@192.168.1.10:/tmp/ && ssh user@192.168.1.10 bash /tmp/vllm_smoke.sh container

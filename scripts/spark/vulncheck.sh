@@ -5,6 +5,8 @@
 set -uo pipefail
 DIR=${1:-$HOME/dgx-stage1}; [ "${1:-}" = "--no-images" ] && DIR=$HOME/dgx-stage1
 IMAGES=1; for a in "$@"; do [ "$a" = "--no-images" ] && IMAGES=0; done
+# Сканеру нужен сокет Docker (по сути root на узле) — поэтому только проверенный образ по дайджесту, не по тегу.
+TRIVY=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 RC=0
 echo "== CP ($DIR/.venv)"
 if [ -x "$DIR/.venv/bin/pip" ]; then
@@ -73,7 +75,7 @@ print(", ".join(r[0] for r in c.execute("SELECT m.name FROM model m JOIN environ
     fi
     echo "-- $img   [$label]"
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v "$HOME/.cache/trivy":/root/.cache/trivy \
-      -v /tmp/dgx-trivy-ignore.rego:/ignore.rego:ro aquasec/trivy:0.76.2 image -q --exit-code 1 --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+      -v /tmp/dgx-trivy-ignore.rego:/ignore.rego:ro $TRIVY image -q --exit-code 1 --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
       --ignore-policy /ignore.rego --skip-files '**/pip/_vendor/vendor.txt' --skip-files '**/bin/gosu' --format table "$ref" || IMG_BAD="$IMG_BAD $img"
   done
 fi

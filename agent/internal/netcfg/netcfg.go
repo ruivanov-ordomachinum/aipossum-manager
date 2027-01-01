@@ -339,11 +339,20 @@ func (m *Manager) connectionOf(ctx context.Context, dev string) string {
 	return strings.ReplaceAll(v, "\\:", ":")
 }
 
+// deleteNewConnections — флаг CheckpointCreate: при откате, в том числе по таймеру, NM удаляет профили, созданные после
+// checkpoint. Без него новый профиль Wi-Fi (autoconnect) пережил бы откат, и узел подключался бы к нему снова.
+const deleteNewConnections = "2"
+
+// rollbackS — через сколько секунд NM откатит изменение без подтверждения.
+func rollbackS(s uint32) uint32 {
+	if s == 0 {
+		return 90
+	}
+	return s
+}
+
 // checkpoint создаёт checkpoint NM для интерфейса: без подтверждения через rollback_s NM откатит его сам.
 func (m *Manager) checkpoint(ctx context.Context, dev string, rollback uint32) (string, error) {
-	if rollback == 0 {
-		rollback = 90
-	}
 	out, err := m.Run(ctx, "busctl", "call", "--system", "org.freedesktop.NetworkManager",
 		"/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "GetDeviceByIpIface", "s", dev)
 	if err != nil {
@@ -352,7 +361,7 @@ func (m *Manager) checkpoint(ctx context.Context, dev string, rollback uint32) (
 	devPath := lastQuoted(out)
 	out, err = m.Run(ctx, "busctl", "call", "--system", "org.freedesktop.NetworkManager",
 		"/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "CheckpointCreate", "aouu",
-		"1", devPath, fmt.Sprint(rollback), "0")
+		"1", devPath, fmt.Sprint(rollbackS(rollback)), deleteNewConnections)
 	if err != nil {
 		return "", fmt.Errorf("checkpoint (откат) не создан — прежнее изменение ещё не подтверждено или нет прав: %w", err)
 	}
@@ -367,16 +376,30 @@ func lastQuoted(s string) string {
 	return strings.Trim(s, `"`)
 }
 
+var (
+	errRollbackFailed = errors.New("NetworkManager не смог вернуть прежние настройки")
+	resultRe          = regexp.MustCompile(`"/org/freedesktop/NetworkManager/Devices/[0-9]+" ([0-9]+)`)
+	uuidRe            = regexp.MustCompile(`\(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)`)
+)
+
 var cpRe = regexp.MustCompile(`^/org/freedesktop/NetworkManager/Checkpoint/[0-9]+$`)
 
 func (m *Manager) checkpointCall(ctx context.Context, method, path string) (map[string]any, error) {
 	if !cpRe.MatchString(path) {
 		return nil, fmt.Errorf("недопустимый checkpoint %q", path)
 	}
-	_, err := m.Run(ctx, "busctl", "call", "--system", "org.freedesktop.NetworkManager",
+	out, err := m.Run(ctx, "busctl", "call", "--system", "org.freedesktop.NetworkManager",
 		"/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", method, "o", path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w (возможно, откат уже произошёл по таймеру)", method, err)
+	}
+	if method == "CheckpointRollback" {
+		// a{su}: путь устройства → код; 0 — прежние настройки вернулись
+		for _, r := range resultRe.FindAllStringSubmatch(out, -1) {
+			if r[1] != "0" {
+				return nil, fmt.Errorf("%w (код NetworkManager %s)", errRollbackFailed, r[1])
+			}
+		}
 	}
 	return map[string]any{"checkpoint": path, "done": method}, nil
 }
@@ -395,7 +418,8 @@ func (m *Manager) WifiConnect(ctx context.Context, op *pb.NetOp) (map[string]any
 	}
 	// Профиль этой сети уже есть (свой dgx-wifi-… или созданный раньше netplan/вручную) — используем его, а не плодим
 	// дубли: без пароля просто поднимаем (сохранённый пароль), с паролем — меняем пароль в нём.
-	name := m.savedWifi(ctx, op.Ssid, op.Device)
+	name, created := m.savedWifi(ctx, op.Ssid, op.Device), ""
+	isNew := name == ""
 	var args []string
 	switch {
 	case name == "":
@@ -409,17 +433,19 @@ func (m *Manager) WifiConnect(ctx context.Context, op *pb.NetOp) (map[string]any
 		args = []string{"connection", "modify", "id", name, "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk-flags", "0"}
 	}
 	if args != nil {
-		if _, err := m.Run(ctx, "nmcli", args...); err != nil {
-			m.rollback(cp)
-			return nil, err
+		out, err := m.Run(ctx, "nmcli", args...)
+		if err != nil {
+			return nil, m.undo(cp, op.RollbackS, "", err)
+		}
+		if u := uuidRe.FindStringSubmatch(out); isNew && u != nil {
+			created = u[1]
 		}
 	}
 	up := []string{"connection", "up", "id", name}
 	if op.Psk != "" {
 		f, err := os.CreateTemp(m.TmpDir, ".wifi-*")
 		if err != nil {
-			m.rollback(cp)
-			return nil, err
+			return nil, m.undo(cp, op.RollbackS, created, err)
 		}
 		defer os.Remove(f.Name())
 		_ = f.Chmod(0o600)
@@ -428,8 +454,7 @@ func (m *Manager) WifiConnect(ctx context.Context, op *pb.NetOp) (map[string]any
 		up = append(up, "passwd-file", f.Name())
 	}
 	if _, err := m.Run(ctx, "nmcli", up...); err != nil {
-		m.rollback(cp)
-		return nil, fmt.Errorf("подключение к %q: %w (изменение откачено)", op.Ssid, err)
+		return nil, m.undo(cp, op.RollbackS, created, fmt.Errorf("подключение к %q: %w", op.Ssid, err))
 	}
 	return m.after(ctx, op.Device, cp, op.RollbackS)
 }
@@ -470,27 +495,39 @@ func (m *Manager) IPv4(ctx context.Context, op *pb.NetOp) (map[string]any, error
 		return nil, err
 	}
 	if _, err := m.Run(ctx, "nmcli", args...); err != nil {
-		m.rollback(cp)
-		return nil, err
+		return nil, m.undo(cp, op.RollbackS, "", err)
 	}
 	if _, err := m.Run(ctx, "nmcli", "connection", "up", "id", con, "ifname", op.Device); err != nil {
-		m.rollback(cp)
-		return nil, fmt.Errorf("применение на %s: %w (изменение откачено)", op.Device, err)
+		return nil, m.undo(cp, op.RollbackS, "", fmt.Errorf("применение на %s: %w", op.Device, err))
 	}
 	return m.after(ctx, op.Device, cp, op.RollbackS)
 }
 
-func (m *Manager) rollback(cp string) {
-	_, _ = m.checkpointCall(context.Background(), "CheckpointRollback", cp)
+// undo откатывает неудавшееся изменение и дополняет ошибку тем, что с сетью на самом деле. created — uuid профиля,
+// созданного этим же вызовом: после отката его быть не должно.
+func (m *Manager) undo(cp string, rollback uint32, created string, cause error) error {
+	ctx := context.Background() // запрос мог прерваться вместе со связью, а вернуть сеть всё равно нужно
+	state := "изменение откачено"
+	if _, err := m.checkpointCall(ctx, "CheckpointRollback", cp); errors.Is(err, errRollbackFailed) {
+		state = err.Error() + " — проверьте сеть узла"
+	} else if err != nil {
+		state = fmt.Sprintf("откатить сразу не удалось: %v; NetworkManager сам вернёт прежние настройки в течение %d с",
+			err, rollbackS(rollback))
+	}
+	if created != "" {
+		if out, err := m.Run(ctx, "nmcli", "-t", "-f", "UUID", "connection", "show"); err != nil || strings.Contains(out, created) {
+			if _, err := m.Run(ctx, "nmcli", "connection", "delete", "uuid", created); err != nil {
+				state += fmt.Sprintf("; новый профиль сети остался на узле, удалите: nmcli connection delete uuid %s", created)
+			}
+		}
+	}
+	return fmt.Errorf("%w (%s)", cause, state)
 }
 
 func (m *Manager) after(ctx context.Context, dev, cp string, rollback uint32) (map[string]any, error) {
-	if rollback == 0 {
-		rollback = 90
-	}
 	it := Iface{Device: dev, Connection: m.connectionOf(ctx, dev)}
 	m.details(ctx, &it)
-	return map[string]any{"checkpoint": cp, "rollback_s": rollback, "interface": it}, nil
+	return map[string]any{"checkpoint": cp, "rollback_s": rollbackS(rollback), "interface": it}, nil
 }
 
 // JSON — результат для NetResult.

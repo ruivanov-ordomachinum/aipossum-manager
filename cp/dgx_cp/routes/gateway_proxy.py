@@ -2,8 +2,9 @@
 
 На стенде без nginx (DGX OS, scripts/install.sh) CP сам отдаёт /gateway/v1 рядом с UI и /api/v1; в compose это
 делает nginx (deploy/compose/nginx/dgx.conf). Аутентификация — ключ шлюза клиента (Authorization уходит в LiteLLM
-как есть, CP его не проверяет и не логирует); ответ, включая SSE-стрим, передаётся по кускам. Путь CP API
-(/api/v1) и путь клиентов (/gateway/v1) разделены. trace_id CP уходит в LiteLLM как x-litellm-call-id, если клиент
+как есть, CP его не проверяет и не логирует; запрос совсем без ключа отклоняется до чтения тела); ответ,
+включая SSE-стрим, передаётся по кускам. Путь CP API (/api/v1) и путь
+клиентов (/gateway/v1) разделены. trace_id CP уходит в LiteLLM как x-litellm-call-id, если клиент
 не прислал свой.
 """
 
@@ -26,14 +27,28 @@ BACK = ("content-type", "x-litellm-call-id", "x-litellm-model-id", "x-litellm-mo
 MAX_BODY = 64 * 1024 * 1024
 
 
+async def _body(request: Request) -> bytes:
+    """Тело не больше MAX_BODY: лишнее не читаем — порт открыт в сеть, а память у моделей общая с менеджером."""
+    too_big = ApiError("bad_request", f"тело запроса больше {MAX_BODY // 2**20} МБ")
+    size = request.headers.get("content-length", "")
+    if size.isdigit() and int(size) > MAX_BODY:
+        raise too_big
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > MAX_BODY:
+            raise too_big
+    return bytes(buf)
+
+
 @router.api_route("/gateway/v1/{path:path}", methods=["GET", "POST", "DELETE"])
 async def gateway_v1(path: str, request: Request) -> Response:
     gw = request.app.state.gateway
     if gw is None:
         raise ApiError("unavailable", "шлюз не настроен")
-    body = await request.body()
-    if len(body) > MAX_BODY:
-        raise ApiError("bad_request", "тело запроса больше 64 МБ")
+    if not request.headers.get("authorization"):
+        raise ApiError("unauthorized", "нужен ключ шлюза: Authorization: Bearer sk-…")
+    body = await _body(request)
     headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARD}
     if "x-litellm-call-id" not in {k.lower() for k in headers} and (tid := logjson.trace_id.get()):
         headers["x-litellm-call-id"] = tid

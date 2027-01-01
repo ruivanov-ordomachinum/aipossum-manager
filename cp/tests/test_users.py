@@ -59,3 +59,13 @@ def test_disabled_user_cannot_login(admin):
     admin.patch(f"/api/v1/users/{uid}", json={"disabled": True})
     r = admin.post("/api/v1/auth/login", json={"username": "op3", "password": PW})
     assert r.status_code == 401
+
+
+def test_parallel_demotions_keep_one_admin(admin, app, monkeypatch):
+    from .racing import both, meet
+    _create(admin, "second", "admin")
+    auth = app.state.auth
+    ids = [u["id"] for u in admin.get("/api/v1/users").json()]
+    monkeypatch.setattr(auth, "_active_admins", meet(auth._active_admins))
+    both(lambda: auth.update_user(ids[0], role="viewer"), lambda: auth.delete_user(ids[1]))
+    assert app.state.db.execute("SELECT count(*) FROM app_user WHERE role='admin' AND disabled=0").fetchone()[0] == 1

@@ -262,6 +262,28 @@ def fix_settings(db: Path, old: str) -> None:
     say(f"   settings: {old} → {HOME} ({n} записей)")
 
 
+def import_roots(db: Path, old: str) -> list[Path]:
+    """Каталоги, куда импорт вправе писать: те же, откуда менеджер разрешает брать модели (mount_allowed_roots), и
+    JIT-кэши. Манифест лежит на съёмном диске — без этого он мог бы назвать ~/.ssh или автозапуск."""
+    roots = [HOME + "/models", HOME + "/vllm-patches", *(os.path.expanduser(c) for c in VLLM_CACHES)]
+    if db.exists():
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            r = con.execute("SELECT value FROM settings WHERE key='mount_allowed_roots'").fetchone()
+        finally:
+            con.close()
+        roots += [remap(x.strip().rstrip("/"), old) for x in (r[0] if r else "").split(",") if x.strip().startswith("/")]
+    return [Path(r).resolve() for r in roots]
+
+
+def check_target(dst: Path, roots: list[Path]) -> None:
+    real = dst.resolve()          # и симлинки: сам путь может лежать в ~/models, а вести в другое место
+    if ".." in dst.parts or not dst.is_absolute() or not any(real == r or r in real.parents for r in roots):
+        sys.exit(f"FAIL: манифест велит записать {dst}"
+                 + (f" (на деле {real})" if real != dst else "") + " — вне каталогов моделей. Если этому комплекту можно "
+                 "доверять, добавьте каталог в настройку mount_allowed_roots менеджера. Разрешены: " + ", ".join(map(str, roots)))
+
+
 def wait(fn, what: str, timeout: int) -> None:
     t0 = time.time()
     while time.time() - t0 < timeout:
@@ -278,14 +300,22 @@ def do_import(a) -> None:
     kit = Path(a.kit).expanduser().resolve()
     man = json.loads((kit / "manifest.json").read_text())
     old = man["home"]
+    if not re.fullmatch(r"(/[A-Za-z0-9_][\w.-]*)+", old):
+        sys.exit(f"FAIL: в манифесте неверный домашний каталог: {old!r}")
     if not verify(a):
         sys.exit("FAIL: комплект повреждён или скопирован не полностью")
+    db = Path(a.dir).expanduser() / "data/registry.sqlite"
+    roots = import_roots(db, old)
+    for f in man["files"]:
+        if where(kit, man, f) == "kit":
+            check_target(Path(remap(f["path"], old)), roots)
     say("== файлы моделей → узел" + (f" (домашний каталог {old} → {HOME})" if old != HOME else ""))
     for f in man["files"]:
         src, dst = kit / "files" / f["path"].lstrip("/"), Path(remap(f["path"], old))
         if where(kit, man, f) != "kit":
             say(f"   {dst} уже на узле")
             continue
+        check_target(dst, roots)          # ещё раз: предыдущий путь комплекта мог принести симлинк
         dst.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run(["rsync", "-a", "--info=progress2", str(src) + ("/" if src.is_dir() else ""), str(dst)])
         if r.returncode in (23, 24) and dst in {Path(os.path.expanduser(c)) for c in VLLM_CACHES}:
@@ -295,7 +325,7 @@ def do_import(a) -> None:
         elif r.returncode:
             sys.exit(f"FAIL: rsync → {dst}: код {r.returncode}"
                      + (f"; нет прав — sudo chown -R $USER {dst}" if r.returncode == 23 else ""))
-    fix_settings(Path(a.dir).expanduser() / "data/registry.sqlite", old)
+    fix_settings(db, old)
     cp = CP(a.cp, a.dir, a.pw_file)
     nodes = [n for n in cp.call("GET", "/nodes") if n["status"] == "online"]
     if not nodes:

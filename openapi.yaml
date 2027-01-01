@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DGX Spark Manager API
-  version: 0.4.1
+  version: 0.4.2
   description: >-
     Control Plane REST (канон контракта; ADR-000 + ADR-001 v0.3).
     Метрики и история — Prometheus (ADR-001 §3), wire-протокол — proto/agent.proto (B10),
@@ -1803,6 +1803,7 @@ paths:
     get:
       tags: [ops]
       operationId: listOperations
+      summary: журнал операций; логи контейнеров (logs) видны с роли оператора, сеть узла (net) — администратору
       security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
       parameters:
         - {name: status, in: query, schema: {type: string, enum: [queued, running, succeeded, failed, cancelled]}}
@@ -1833,7 +1834,7 @@ paths:
     parameters: [{name: operation_id, in: path, required: true, schema: {type: string}}]
     get:
       tags: [ops]
-      summary: статус асинхронной операции (B13)
+      summary: статус асинхронной операции (B13); операция, недоступная роли, — 404
       operationId: getOperation
       security: [{oidc: [dgx.viewer]}, {bearerAuth: []}, {cookieAuth: []}]
       responses:

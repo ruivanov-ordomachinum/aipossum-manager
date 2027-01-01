@@ -91,13 +91,16 @@ def token_id_by_name(con: sqlite3.Connection, name: str | None, url: str) -> str
     return r["id"]
 
 
+KEY_PARAMS = ("token", "access_token", "auth_token", "api_key", "apikey", "key", "password", "secret")
+
+
 def check_source_url(con: sqlite3.Connection, u: dict) -> None:
     """Источник url: адрес без логина и ключа (он попал бы в журнал операций), токен — своему хосту."""
     url = u.get("url") or ""
     p = urllib.parse.urlparse(url)
     if p.scheme not in ("https", "http") or not p.netloc or p.username or p.password:
         raise ApiError("bad_request", "url.url — http(s) без логина/пароля в адресе", {"url": url[:200]})
-    if any(k.lower() in ("token", "api_key", "apikey", "key") for k in urllib.parse.parse_qs(p.query)):
+    if any(k.lower().replace("-", "_") in KEY_PARAMS for k in urllib.parse.parse_qs(p.query)):
         raise ApiError("bad_request", "ключ в адресе попадёт в журнал операций — уберите его из ссылки и выберите "
                        "сохранённый токен (url.token_name)")
     sha = u.get("sha256")

@@ -124,6 +124,11 @@ def install(engine: Engine, version: str, body: EnvInstallRequest, request: Requ
     """Агент: pull (source=pull) или проверка наличия локального образа (source=build), сверка digest,
     verify (vllm --version). Для нескольких узлов — по операции на узел, возвращается первая."""
     con = request.app.state.db
+    # до записи «installing»: после отказа статус некому вернуть
+    online = {n["id"] for n in con.execute("SELECT id FROM node WHERE status='online' AND revoked=0")}
+    missing = [n for n in body.node_ids if n not in online]
+    if missing:
+        raise ApiError("conflict", "узлы не онлайн", {"node_ids": missing})
     e = con.execute("SELECT * FROM environment WHERE engine=? AND version=?", (engine, version)).fetchone()
     with tx(con):
         if not e:
@@ -137,10 +142,6 @@ def install(engine: Engine, version: str, body: EnvInstallRequest, request: Requ
             con.execute("UPDATE environment SET status='installing', image=coalesce(?, image) WHERE id=?",
                         (body.image, e["id"]))
     e = con.execute("SELECT * FROM environment WHERE engine=? AND version=?", (engine, version)).fetchone()
-    online = {n["id"] for n in con.execute("SELECT id FROM node WHERE status='online' AND revoked=0")}
-    missing = [n for n in body.node_ids if n not in online]
-    if missing:
-        raise ApiError("conflict", "узлы не онлайн", {"node_ids": missing})
     ops = [submit_and_flush(request.app.state.dispatcher, "env_install", n,
                             {"engine": engine, "version": version, "image": e["image"], "source": e["source"],
                              "expected_digest": body.expected_digest or "", "force": body.force})

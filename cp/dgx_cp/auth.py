@@ -135,10 +135,6 @@ class AuthService:
         user = self.get_user(user_id)
         if role is not None and role not in ROLES:
             raise ApiError("bad_request", "неизвестная роль", {"role": role})
-        loses_admin = user["role"] == "admin" and not user["disabled"] and (
-            (role is not None and role != "admin") or disabled is True)
-        if loses_admin and self._active_admins() <= 1:
-            raise ApiError("conflict", "нельзя отключить или понизить последнего активного администратора")
         if password is not None and user["source"] != "local":
             raise ApiError("conflict", "пароль задаётся только локальным пользователям")
         sets, args = [], []
@@ -152,16 +148,21 @@ class AuthService:
             args.append(hash_password(password))   # хэш до tx: argon2 ~50 мс, замок не держим
         if sets:
             with tx(self.con):
+                user = self.get_user(user_id)      # проверка и запись — одно целое: иначе двое понизят друг друга
+                loses_admin = user["role"] == "admin" and not user["disabled"] and (
+                    (role is not None and role != "admin") or disabled is True)
+                if loses_admin and self._active_admins() <= 1:
+                    raise ApiError("conflict", "нельзя отключить или понизить последнего активного администратора")
                 self.con.execute(f"UPDATE app_user SET {', '.join(sets)} WHERE id=?", (*args, user_id))  # noqa: S608
                 if password is not None or role is not None or disabled:
                     self._revoke_user_sessions(user_id)
         return self.get_user(user_id)
 
     def delete_user(self, user_id: str) -> None:
-        user = self.get_user(user_id)
-        if user["role"] == "admin" and not user["disabled"] and self._active_admins() <= 1:
-            raise ApiError("conflict", "нельзя удалить последнего активного администратора")
         with tx(self.con):
+            user = self.get_user(user_id)
+            if user["role"] == "admin" and not user["disabled"] and self._active_admins() <= 1:
+                raise ApiError("conflict", "нельзя удалить последнего активного администратора")
             self.con.execute("DELETE FROM user_session WHERE user_id=?", (user_id,))
             self.con.execute("DELETE FROM access_key WHERE created_by=?", (user_id,))
             self.con.execute("DELETE FROM app_user WHERE id=?", (user_id,))

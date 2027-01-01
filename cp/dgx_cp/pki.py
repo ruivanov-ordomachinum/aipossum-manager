@@ -22,6 +22,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from .errors import ApiError
 
 TRUST_DOMAIN = "dgx.local"
+LEAF_BACKDATE = dt.timedelta(minutes=1)     # запас на расхождение часов узла и CP
 
 
 def spiffe_id(node_id: str) -> str:
@@ -87,6 +88,11 @@ class CertificateAuthority:
         h.update(der)
         return h.finalize().hex()
 
+    @staticmethod
+    def issued_ms(leaf: x509.Certificate) -> int:
+        """Когда CP выпустил сертификат узла (issue_leaf)."""
+        return int((leaf.not_valid_before_utc + LEAF_BACKDATE).timestamp() * 1000)
+
     def issue_leaf(self, node_id: str, pub: ec.EllipticCurvePublicKey, ttl_s: int) -> tuple[str, int]:
         """→ (cert_pem, not_after_ms)."""
         now = dt.datetime.now(dt.UTC).replace(microsecond=0)
@@ -96,7 +102,7 @@ class CertificateAuthority:
             .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"node-{node_id}")]))
             .issuer_name(self.cert.subject).public_key(pub)
             .serial_number(x509.random_serial_number())
-            .not_valid_before(now - dt.timedelta(minutes=1))
+            .not_valid_before(now - LEAF_BACKDATE)
             .not_valid_after(not_after)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=False, crl_sign=False,

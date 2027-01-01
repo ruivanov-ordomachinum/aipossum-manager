@@ -2,6 +2,7 @@ package netcfg
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -160,5 +161,92 @@ func TestWifiReusesSavedProfile(t *testing.T) {
 	}
 	if !has(f2.calls, "connection modify id Home:5G") || !has(f2.calls, "passwd-file") {
 		t.Fatalf("password change on saved profile: %v", f2.calls)
+	}
+}
+
+// failing — NetworkManager, у которого не поднимается соединение, а откат отвечает так, как задано.
+func failing(t *testing.T, rollbackOut string, rollbackErr error) (*Manager, *fake) {
+	m, f := newFake(t)
+	added := false
+	m.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		line := name + " " + strings.Join(args, " ")
+		out, err := f.run(ctx, name, args...)
+		switch {
+		case strings.Contains(line, "connection add"):
+			added = true
+			return "Connection 'dgx-wifi-Expo' (" + newUUID + ") successfully added.\n", nil
+		case strings.Contains(line, "-f UUID connection show") && added:
+			return "11111111-2222-3333-4444-555555555555\n" + newUUID + "\n", nil
+		case strings.Contains(line, "connection up"):
+			return "", errors.New("nmcli: Secrets were required, but not provided")
+		case strings.Contains(line, "CheckpointRollback"):
+			return rollbackOut, rollbackErr
+		}
+		return out, err
+	}
+	return m, f
+}
+
+const newUUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+func called(f *fake, s string) bool {
+	for _, c := range f.calls {
+		if strings.Contains(c, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRollbackReportedAsItHappened(t *testing.T) {
+	dev := `a{su} 1 "/org/freedesktop/NetworkManager/Devices/3" `
+	for _, c := range []struct {
+		name, out string
+		err       error
+		want      string
+	}{
+		{"откат прошёл", dev + "0\n", nil, "изменение откачено"},
+		{"откат не принят", "", errors.New("busctl: Access denied"), "сам вернёт прежние настройки"},
+		{"откат не удался на интерфейсе", dev + "3\n", nil, "проверьте сеть узла"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, _ := failing(t, c.out, c.err)
+			_, werr := m.WifiConnect(context.Background(), &pb.NetOp{Device: "wlP9s9", Ssid: "Expo", Psk: "s3cret-pass"})
+			m, _ = failing(t, c.out, c.err)
+			_, ierr := m.IPv4(context.Background(), &pb.NetOp{Device: "enP7s7", Method: "auto"})
+			for _, err := range []error{werr, ierr} {
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("%v", err)
+				}
+				if c.want != "изменение откачено" && strings.Contains(err.Error(), "изменение откачено") {
+					t.Fatalf("неправда об откате: %v", err)
+				}
+			}
+		})
+	}
+	m, _ := failing(t, dev+"3\n", nil)
+	if _, err := m.Handle(context.Background(), &pb.NetOp{Action: "rollback",
+		Checkpoint: "/org/freedesktop/NetworkManager/Checkpoint/7"}); err == nil {
+		t.Fatal("неудачный откат по кнопке выдан за успех")
+	}
+}
+
+func TestNewWifiProfileRemovedOnFailure(t *testing.T) {
+	m, f := failing(t, `a{su} 1 "/org/freedesktop/NetworkManager/Devices/3" 0`, nil)
+	if _, err := m.WifiConnect(context.Background(), &pb.NetOp{Device: "wlP9s9", Ssid: "Expo", Psk: "s3cret-pass"}); err == nil {
+		t.Fatal("ожидалась ошибка")
+	}
+	if !called(f, "connection delete uuid "+newUUID) {
+		t.Fatalf("новый профиль остался: %v", f.calls)
+	}
+	// откат по таймеру делает сам NetworkManager: флаг 2 — DELETE_NEW_CONNECTIONS
+	if !called(f, `CheckpointCreate aouu 1 /org/freedesktop/NetworkManager/Devices/3 90 2`) {
+		t.Fatalf("checkpoint без удаления новых профилей: %v", f.calls)
+	}
+	// сохранённый профиль при неудаче не удаляется
+	m, f = failing(t, `a{su} 1 "/org/freedesktop/NetworkManager/Devices/3" 0`, nil)
+	_, _ = m.WifiConnect(context.Background(), &pb.NetOp{Device: "wlP9s9", Ssid: "Home:5G", Psk: "new-pass-123"})
+	if called(f, "connection delete") {
+		t.Fatalf("удалён сохранённый профиль: %v", f.calls)
 	}
 }

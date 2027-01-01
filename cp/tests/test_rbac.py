@@ -96,3 +96,23 @@ def test_server_cert_renews(tmp_path):
     assert c.config() is not None and c.fetch() is None          # свежий — не трогаем
     c.not_after = __import__("time").time() + 3 * 86400            # до конца 3 дня — перевыпуск
     assert c.fetch() is not None and not c.due()
+
+
+def test_operations_hide_logs_and_network_by_role(admin, app):
+    """Журнал операций не обходит роли самих страниц: лог контейнера — с оператора, сеть узла — только администратор."""
+    from dgx_cp.db import tx
+    from dgx_cp.routes.operations import insert_op
+    con = app.state.db
+    with tx(con):
+        ids = {k: insert_op(con, k, {"node_id": "n"}, status="succeeded", result={"text": "private"})
+               for k in ("logs", "net", "start")}
+    for role, seen in (("viewer", {"start"}), ("operator", {"start", "logs"}), ("admin", {"start", "logs", "net"})):
+        if role != "admin":
+            login(admin)
+            admin.post("/api/v1/users", json={"username": role, "password": f"{role}-password-1", "role": role})
+            login(admin, role, f"{role}-password-1")
+        else:
+            login(admin)
+        assert {o["kind"] for o in admin.get("/api/v1/operations?limit=1000").json()} == seen, role
+        for k, oid in ids.items():
+            assert admin.get(f"/api/v1/operations/{oid}").status_code == (200 if k in seen else 404), (role, k)

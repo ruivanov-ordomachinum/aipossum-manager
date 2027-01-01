@@ -10,12 +10,18 @@ from typing import Literal
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
-from ..auth import Principal, require
+from ..auth import ROLES, Principal, require
 from ..db import now_ms
 from ..errors import ApiError
 from ._common import compact, db
 
 router = APIRouter(prefix="/operations", tags=["ops"])
+# операции, в которых лежит содержимое страниц с более высокой ролью: лог контейнера, сеть узла
+KIND_ROLE = {"logs": "operator", "net": "admin"}
+
+
+def _hidden(p: Principal) -> list[str]:
+    return [k for k, role in KIND_ROLE.items() if ROLES.index(p.role) < ROLES.index(role)]
 
 
 def op_out(r: sqlite3.Row) -> dict:
@@ -50,12 +56,11 @@ def get_op(con: sqlite3.Connection, oid: str) -> dict:
 def list_operations(request: Request,
                     status: Literal["queued", "running", "succeeded", "failed", "cancelled"] | None = None,
                     limit: int = Query(100, ge=1, le=1000),
-                    _: Principal = require("viewer")) -> list[dict]:
-    q, args = "SELECT * FROM operation", []
-    if status:
-        q += " WHERE status=?"
-        args.append(status)
-    rows = db(request).execute(q + " ORDER BY created_at_ms DESC LIMIT ?", (*args, limit)).fetchall()
+                    p: Principal = require("viewer")) -> list[dict]:
+    hide = _hidden(p)
+    rows = db(request).execute(
+        f"SELECT * FROM operation WHERE kind NOT IN ({','.join('?' * len(hide))}) AND (? IS NULL OR status=?)"  # noqa: S608
+        " ORDER BY created_at_ms DESC LIMIT ?", (*hide, status, status, limit)).fetchall()
     return [op_out(r) for r in rows]
 
 
@@ -73,5 +78,8 @@ def cancel_operation(operation_id: str, request: Request, body: CancelRequest | 
 
 
 @router.get("/{operation_id}")
-def get_operation(operation_id: str, request: Request, _: Principal = require("viewer")) -> dict:
-    return get_op(db(request), operation_id)
+def get_operation(operation_id: str, request: Request, p: Principal = require("viewer")) -> dict:
+    op = get_op(db(request), operation_id)
+    if op["kind"] in _hidden(p):
+        raise ApiError("not_found", "операция не найдена")
+    return op

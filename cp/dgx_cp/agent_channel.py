@@ -32,13 +32,18 @@ from .pki import TRUST_DOMAIN, CertificateAuthority
 log = logging.getLogger("dgx_cp.agent_channel")
 _NODE_PREFIX = f"spiffe://{TRUST_DOMAIN}/node/"
 _CLOSE = object()
+PAIR_SLACK_MS = 5000    # время выпуска в сертификате — целые секунды и чуть раньше записи paired_at_ms
+
+
+def peer_cert(context: grpc.ServicerContext) -> x509.Certificate | None:
+    pems = context.auth_context().get("x509_pem_cert")
+    return x509.load_pem_x509_certificate(pems[0]) if pems else None
 
 
 def peer_node_id(context: grpc.ServicerContext) -> str | None:
-    pems = context.auth_context().get("x509_pem_cert")
-    if not pems:
+    cert = peer_cert(context)
+    if cert is None:
         return None
-    cert = x509.load_pem_x509_certificate(pems[0])
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
@@ -125,11 +130,20 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
         with self._idle:
             return self._idle.wait_for(lambda: self._active == 0, timeout)
 
-    def _allowed(self, node_id: str | None) -> sqlite3.Row | None:
+    def _allowed(self, context: grpc.ServicerContext) -> str | None:
+        """node_id, если узел в allowlist и его сертификат выпущен в нынешнем сопряжении: после «Переподключить»
+        прежние не принимаются. Одного отпечатка мало: соединение сутками живёт с сертификатом до ротации, ответ на
+        ротацию мог потеряться, а реестр — вернуться из резервной копии; поэтому годится и время выпуска."""
+        node_id = peer_node_id(context)
         if not node_id:
             return None
         r = self.con.execute("SELECT * FROM node WHERE id=?", (node_id,)).fetchone()
-        return r if r and not r["revoked"] and r["paired_at_ms"] is not None else None
+        if not r or r["revoked"] or r["paired_at_ms"] is None:
+            return None
+        cert = peer_cert(context)
+        if self.ca.fingerprint(cert.public_key()) == r["device_fingerprint"]:
+            return node_id
+        return node_id if self.ca.issued_ms(cert) + PAIR_SLACK_MS > r["paired_at_ms"] else None
 
     # ── Connect ──────────────────────────────────────────────────────────
     def Connect(self, request_iterator, context):  # noqa: N802 — имя из proto
@@ -140,8 +154,8 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
             self._leave()
 
     def _connect(self, request_iterator, context):
-        node_id = peer_node_id(context)
-        if not self._allowed(node_id):
+        node_id = self._allowed(context)
+        if not node_id:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "узел не в allowlist")
         try:
             first = next(request_iterator)
@@ -226,7 +240,7 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
     # ── FetchAgent ───────────────────────────────────────────────────────
     def FetchAgent(self, request, context):  # noqa: N802
         """Бинарник агента для обновления (AGENT_UPDATE): узел из allowlist, файл — ровно названный в команде."""
-        if not self._allowed(peer_node_id(context)):
+        if not self._allowed(context):
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "узел не в allowlist")
         chunks = self.agent_binary.stream(request.sha256) if self.agent_binary else None
         if chunks is None:
@@ -236,8 +250,8 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
 
     # ── RotateCredential ─────────────────────────────────────────────────
     def RotateCredential(self, request, context):  # noqa: N802
-        node_id = peer_node_id(context)
-        if not self._allowed(node_id) or (request.node_id and request.node_id != node_id):
+        node_id = self._allowed(context)
+        if not node_id or (request.node_id and request.node_id != node_id):
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "узел не в allowlist")
         try:
             pub = self.ca.load_agent_key(request.public_key_pem)
@@ -245,6 +259,8 @@ class NodeChannel(pb_grpc.NodeChannelServicer):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, e.message)
         cert_pem, not_after = self.ca.issue_leaf(node_id, pub, self.settings.leaf_ttl_s)
         with tx(self.con):
+            if not self._allowed(context):          # узел переподключили, пока выпускали сертификат
+                context.abort(grpc.StatusCode.PERMISSION_DENIED, "узел не в allowlist")
             self.con.execute("UPDATE node SET leaf_expires_ms=?, device_fingerprint=? WHERE id=?",
                              (not_after, self.ca.fingerprint(pub), node_id))
         return pb.RotateCredentialResponse(leaf_cert_pem=cert_pem, ca_bundle_pem=self.ca.ca_pem,

@@ -18,6 +18,7 @@ HF_CACHE="${HF_CACHE:-$HOME/.cache/huggingface}"
 OUT_DIR="${OUT_DIR:-$HOME/dgxkit-smoke}"
 START_TIMEOUT="${START_TIMEOUT:-900}"
 NAME="dgxkit-vllm-smoke"
+[ -z "${HF_TOKEN:-}" ] || export HF_TOKEN             # в контейнер — по имени: значение не видно в ps
 
 mkdir -p "$OUT_DIR" "$HF_CACHE"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -81,8 +82,8 @@ if [ "$MODE" = container ]; then
   docker pull "$VLLM_IMAGE" >>"$LOG" 2>&1 || die "docker pull $VLLM_IMAGE (см. лог; для nvcr.io нужен docker login)"
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --gpus all --ipc=host --ulimit memlock=-1 --entrypoint vllm \
-    -p "$PORT:$PORT" -v "$HF_CACHE:/root/.cache/huggingface" \
-    ${HF_TOKEN:+-e HF_TOKEN="$HF_TOKEN"} \
+    -p "127.0.0.1:$PORT:$PORT" -v "$HF_CACHE:/root/.cache/huggingface" \
+    ${HF_TOKEN:+-e HF_TOKEN} \
     "$VLLM_IMAGE" \
     serve "$MODEL" --host 0.0.0.0 --port "$PORT" --gpu-memory-utilization "$GPU_MEM_UTIL" \
     >>"$LOG" 2>&1 || die "docker run не стартовал"
@@ -90,16 +91,12 @@ if [ "$MODE" = container ]; then
   VERS_CMD=(docker exec "$NAME" python3)
 else
   command -v python3 >/dev/null || die "python3 не найден"
-  if ! command -v uv >/dev/null; then
-    say "ставлю uv"; curl -LsSf https://astral.sh/uv/install.sh | sh >>"$LOG" 2>&1 || die "установка uv"
-    export PATH="$HOME/.local/bin:$PATH"
-  fi
-  if [ ! -x "$ENV_DIR/bin/python" ]; then
+  if [ ! -x "$ENV_DIR/bin/pip" ]; then
     say "создаю env $ENV_DIR"
-    uv venv --python 3.12 "$ENV_DIR" >>"$LOG" 2>&1 || die "uv venv"
+    python3 -m venv --clear "$ENV_DIR" >>"$LOG" 2>&1 || die "python3 -m venv (нужен пакет python3-venv)"
   fi
   say "pip install vllm${VLLM_VERSION:+==$VLLM_VERSION} (aarch64 wheels)"
-  VIRTUAL_ENV="$ENV_DIR" uv pip install "vllm${VLLM_VERSION:+==$VLLM_VERSION}" >>"$LOG" 2>&1 \
+  "$ENV_DIR/bin/pip" install "vllm${VLLM_VERSION:+==$VLLM_VERSION}" >>"$LOG" 2>&1 \
     || die "установка vllm в venv (нет aarch64/CUDA-совместимого wheel? см. лог)"
   HF_HOME="$HF_CACHE" "$ENV_DIR/bin/vllm" serve "$MODEL" --host 127.0.0.1 --port "$PORT" \
     --gpu-memory-utilization "$GPU_MEM_UTIL" >>"$LOG" 2>&1 &
