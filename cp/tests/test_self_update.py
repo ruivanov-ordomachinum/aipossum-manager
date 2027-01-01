@@ -71,6 +71,14 @@ def su(home, app, monkeypatch):
     return app.state.self_update
 
 
+def until(ok):
+    for _ in range(100):
+        if ok():
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def wait(admin, *phases):
     for _ in range(100):
         i = admin.get(API).json()["install"]
@@ -114,7 +122,8 @@ def test_from_file(home, su, admin):
     unit = (home / ".config/systemd/user/dgx-update-t.service").read_text()
     assert f"-I {su.work}/runner.py {home}" in unit and "WantedBy=default.target" in unit
     assert (su.work / "runner.py").is_file() and (su.work / "package" / STEM / "install.sh").is_file()
-    assert "--user enable --now dgx-update-t" in (home / "systemctl.log").read_text()
+    log = home / "systemctl.log"                     # служба запускается после записи «starting» — дождаться команды
+    assert until(lambda: log.exists() and "--user enable --now dgx-update-t" in log.read_text())
     st = json.loads((su.work / "state.json").read_text())
     assert (st["port"], st["suffix"], st["by"]) == (8181, "-t", "admin")
     assert admin.delete(f"{API}/install").status_code == 409                             # уже не отменить
@@ -165,7 +174,8 @@ def test_from_github(home, su, admin, monkeypatch):
         assert wait(admin, "starting")["source"] == "github"
         assert asked[-1] == f"/ruivanov-ordomachinum/aipossum-manager/releases/download/v99.1.0/{TAR}"
         names.pop()                                                                      # подписи в выпуске нет
-        admin.post(f"{API}/install", json={})
+        # прошлая передача ещё может запускать службу — до её конца новое обновление не принимается
+        assert until(lambda: admin.post(f"{API}/install", json={}).status_code == 202)
         assert "нет подписанного пакета" in wait(admin, "failed")["error"]
         monkeypatch.setenv("DGX_UPDATE_CHECK", "0")
         assert admin.post(f"{API}/install", json={}).status_code == 409
