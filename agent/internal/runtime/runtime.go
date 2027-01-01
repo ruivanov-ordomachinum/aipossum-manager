@@ -263,8 +263,9 @@ func RunArgs(spec *pb.ModelSpec, relaxed bool) []string {
 	}
 	if Engine(spec.EnvKey) == "comfyui" {
 		// ComfyUI (docker/comfyui-gb10): от пользователя агента — выходы и workflows на хосте его, не root
+		// SIGINT: python в контейнере — PID 1, SIGTERM до него не доходит, и docker stop ждал все 30 с (2027-01-01)
 		// temp — в /tmp контейнера: /opt/ComfyUI образа принадлежит root, ComfyUI чистит temp при старте
-		a = append(a, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-e", "HOME=/tmp", spec.Image,
+		a = append(a, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-e", "HOME=/tmp", "--stop-signal", "SIGINT", spec.Image,
 			"--listen", BindHost, "--port", strconv.Itoa(int(spec.ServingPort)), "--temp-directory", "/tmp")
 		return append(a, spec.ExtraArgs...)
 	}

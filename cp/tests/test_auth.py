@@ -69,5 +69,6 @@ def test_my_prefs(client):
     assert client.patch("/api/v1/auth/me/prefs", json={"lang": "en"}).json()["prefs"] == {"theme": "light", "lang": "en"}
     assert client.get("/api/v1/auth/me").json()["prefs"] == {"theme": "light", "lang": "en"}
     assert client.patch("/api/v1/auth/me/prefs", json={"theme": None}).json()["prefs"] == {"lang": "en"}
-    assert client.patch("/api/v1/auth/me/prefs", json={"lang": "de"}).status_code == 400
+    assert client.patch("/api/v1/auth/me/prefs", json={"lang": "ja"}).json()["prefs"] == {"lang": "ja"}
+    assert client.patch("/api/v1/auth/me/prefs", json={"lang": "tlh"}).status_code == 400
     assert client.patch("/api/v1/auth/me/prefs", json={"color": "red"}).status_code == 400

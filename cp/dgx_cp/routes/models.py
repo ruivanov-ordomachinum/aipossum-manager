@@ -38,6 +38,7 @@ from ..models import (
     new_id,
     node_fit,
     node_name,
+    pending_stop,
     reasoning_kwargs,
     sync_replica,
     transition,
@@ -679,6 +680,12 @@ def stop(model_id: str, request: Request, _: Principal = require("operator")) ->
         return get_op(con, oid)
     if m["status"] not in ACTIVE:
         raise ApiError("conflict", "модель не запущена", {"status": m["status"]})
+    with tx(con):   # уже останавливается: вторая команда столкнулась бы с первой в docker rm; из перезапуска убираем старт
+        if op := pending_stop(con, m["id"]):
+            con.execute("UPDATE operation SET payload=json_remove(payload,'$.then','$.reason') WHERE id=?"
+                        " AND json_extract(payload,'$.then') IS NOT NULL", (op["id"],))
+    if op:
+        return get_op(con, op["id"])
     return get_op(con, request_stop(con, request.app.state.dispatcher, m["id"], m["node_id"]))
 
 

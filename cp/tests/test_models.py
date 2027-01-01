@@ -376,6 +376,49 @@ def test_restart_reload_same_node_and_port(admin, app):
         n.close()
 
 
+def test_stopping_is_visible_until_the_agent_confirms(admin, app):
+    """Остановка и перезапуск идут до полуминуты, статус всё это время serving — страница узнаёт о них из stopping."""
+    mid = _create(admin).json()["id"]
+    url = f"/api/v1/models/{mid}"
+    stopping = lambda: admin.get(url).json().get("stopping")                          # noqa: E731
+    n = Node(admin, app)
+    try:
+        _serve(admin, n, mid)
+        assert stopping() is None
+        op = admin.post(f"{url}/restart").json()
+        assert stopping() == {"action": "restart", "since_ms": op["created_at_ms"]}
+        assert admin.get("/api/v1/models").json()[0]["stopping"]["action"] == "restart"
+        n.ack(n.command().id, pb.CommandAck.ACK_DONE)
+        c = n.command()
+        assert stopping() is None and _status(admin, mid) == "queued"                  # дальше виден ход запуска
+        n.ack(c.id, pb.CommandAck.ACK_DONE)
+        assert _wait(lambda: _status(admin, mid) == "serving")
+
+        op = admin.post(f"{url}/stop").json()
+        assert stopping()["action"] == "stop"
+        assert admin.post(f"{url}/stop").json()["id"] == op["id"]                      # второе нажатие — та же операция
+        n.ack(n.command().id, pb.CommandAck.ACK_DONE)
+        assert _wait(lambda: _status(admin, mid) == "stopped") and stopping() is None
+    finally:
+        n.close()
+
+
+def test_stop_during_restart_keeps_the_model_stopped(admin, app):
+    mid = _create(admin).json()["id"]
+    n = Node(admin, app)
+    try:
+        _serve(admin, n, mid)
+        op = admin.post(f"/api/v1/models/{mid}/restart").json()
+        assert admin.post(f"/api/v1/models/{mid}/stop").json()["id"] == op["id"]
+        assert admin.get(f"/api/v1/models/{mid}").json()["stopping"]["action"] == "stop"
+        n.ack(n.command().id, pb.CommandAck.ACK_DONE)
+        assert _wait(lambda: _status(admin, mid) == "stopped")
+        last = admin.get(f"/api/v1/models/{mid}/transitions").json()
+        assert not any(t["to_status"] == "queued" and t["reason"].startswith("перезапуск") for t in last)
+    finally:
+        n.close()
+
+
 def test_batch(admin, app):
     a = _create(admin).json()["id"]
     b = _create(admin, name="second").json()["id"]

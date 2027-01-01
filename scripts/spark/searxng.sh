@@ -18,8 +18,8 @@ DIR=data/searxng
 
 probe() {
   curl -s -m 15 "http://127.0.0.1:$PORT/search?q=nvidia+dgx+spark&format=json" |
-    python3 -c 'import json,sys; r=json.load(sys.stdin).get("results",[]); print(f"OK: {len(r)} результатов"); [print("  ", x.get("title","")[:80]) for x in r[:3]]' \
-    2>/dev/null || echo "нет ответа JSON от $C"
+    python3 -c 'import json,sys; r=json.load(sys.stdin).get("results",[]); print(f"OK: {len(r)} results"); [print("  ", x.get("title","")[:80]) for x in r[:3]]' \
+    2>/dev/null || echo "no JSON answer from $C"
 }
 
 up() {
@@ -58,6 +58,6 @@ status() {
 case "${1:-status}" in
   up) up ;;
   status) status ;;
-  down) docker rm -f "$C" >/dev/null && echo "$C удалён (настройки в $DIR остались)" ;;
-  *) echo "использование: $0 up|status|down"; exit 2 ;;
+  down) docker rm -f "$C" >/dev/null && echo "$C removed (settings are still in $DIR)" ;;
+  *) echo "usage: $0 up|status|down"; exit 2 ;;
 esac

@@ -5,8 +5,8 @@
 
 Le tableau de bord s’ouvre sur `https://<nœud>:8443` (ou `https://localhost:8443` via un tunnel). Connectez-vous avec
 le compte créé par l’installateur (`admin`, mot de passe dans `~/dgx/admin.pw`) et changez le mot de passe. La langue
-(anglais ou russe) et le thème (clair, sombre ou celui du système) se choisissent dans la barre du haut et sont
-enregistrés par utilisateur. L’interface existe en anglais et en russe ; les noms des pages et des boutons sont donnés
+(dix au choix) et le thème (clair, sombre ou celui du système) se choisissent dans la barre du haut et sont
+enregistrés par utilisateur. Les noms des pages et des boutons sont donnés
 ici tels qu’ils apparaissent dans l’interface anglaise.
 
 **Rôles.** Les *viewers* voient tout sauf les secrets. Les *operators* peuvent en plus démarrer et arrêter des

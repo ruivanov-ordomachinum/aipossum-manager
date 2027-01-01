@@ -113,6 +113,10 @@ function startModel(m: any, nodeId?: string) {
     m.progress = undefined; setStatus(m, "serving", "health ok");
   }, steps);
 }
+function stopModel(m: any, action: "stop" | "restart", then: (m: any) => void) {
+  m.stopping = { action, since_ms: now() };
+  return op("model.stop", { model_id: m.id }, 5000, () => { m.stopping = undefined; then(m); });
+}
 const nodeName = (id: string) => nodes.find((n) => n.id === id)?.name ?? id;
 const usedOn = (id: string) => models.filter((m) => m.node_ids?.includes(id) && ["serving", "loading", "queued", "idle"].includes(m.status))
   .reduce((s, m) => s + (m.budget_bytes ?? 0), 0);
@@ -349,7 +353,7 @@ const routes_: [string, RegExp, H][] = [
     const p = { ...prefs(), ...b }; for (const k of Object.keys(p)) if (p[k] == null) delete p[k];
     localStorage.setItem("demo.prefs", JSON.stringify(p)); return me();
   }],
-  ["GET", /^\/about$/, () => ({ product: "AIPossum Manager (demo)", version: "0.4.3", commit: "demo", built_at: new Date(T0).toISOString(),
+  ["GET", /^\/about$/, () => ({ product: "AIPossum Manager (demo)", version: "0.4.4", commit: "demo", built_at: new Date(T0).toISOString(),
     gateway_image: "ghcr.io/berriai/litellm:v1.115.1", comfy_port: 8444, comfy_host: "spark-1.local" })],
   ["GET", /^\/updates$/, UPD],
   ["PATCH", /^\/updates$/, UPD],
@@ -390,8 +394,8 @@ const routes_: [string, RegExp, H][] = [
     models.splice(i, 1); return op("model.delete", { model_id: m[1] }, 500);
   }],
   ["POST", /^\/models\/([^/]+)\/start$/, (m) => startModel(model(m[1]))],
-  ["POST", /^\/models\/([^/]+)\/stop$/, (m) => { const x = model(m[1]); return op("model.stop", { model_id: x.id }, 1500, () => { setStatus(x, "stopped", "stop by operator"); x.node_ids = []; }); }],
-  ["POST", /^\/models\/([^/]+)\/restart$/, (m) => startModel(model(m[1]), model(m[1]).placement_node_id)],
+  ["POST", /^\/models\/([^/]+)\/stop$/, (m) => stopModel(model(m[1]), "stop", (x) => { setStatus(x, "stopped", "stop by operator"); x.node_ids = []; })],
+  ["POST", /^\/models\/([^/]+)\/restart$/, (m) => stopModel(model(m[1]), "restart", (x) => startModel(x, x.placement_node_id))],
   ["POST", /^\/models\/([^/]+)\/replicas$/, (m, _q, b) => {
     const src = model(m[1]);
     const r = { ...src, id: rid("m"), name: `${src.name}@${nodeName(b.node_id)}`, replica_of: src.id, replicas: undefined, status: "validated", node_ids: [] };

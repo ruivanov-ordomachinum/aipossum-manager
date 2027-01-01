@@ -14,7 +14,7 @@ LiteLLM compatible con OpenAI con claves de API. También trae telemetría, aler
 
 ## Funciones
 
-- **Panel (EN/RU, claro/oscuro):** nodos, gráficos de GPU/CPU/memoria/temperatura, rendimiento por modelo, alertas.
+- **Panel (10 idiomas, claro/oscuro):** nodos, gráficos de GPU/CPU/memoria/temperatura, rendimiento por modelo, alertas.
 - **Modelos:** a partir de pesos locales o de Hugging Face. Iniciar, detener, reiniciar, comprobaciones de salud,
   comprobación de memoria antes del arranque, traslado automático si se pierde un nodo, réplicas en dos nodos, modelos protegidos.
 - **Motores:** vLLM y llama.cpp como imágenes de contenedor compiladas para GB10 (`docker/`), además de decodificación

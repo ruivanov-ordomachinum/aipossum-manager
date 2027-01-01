@@ -14,7 +14,7 @@ LiteLLM compatível com OpenAI com chaves de API. Telemetria, alertas e um conju
 
 ## Recursos
 
-- **Painel (EN/RU, claro/escuro):** nós, gráficos de GPU/CPU/memória/temperatura, vazão por modelo, alertas.
+- **Painel (10 idiomas, claro/escuro):** nós, gráficos de GPU/CPU/memória/temperatura, vazão por modelo, alertas.
 - **Modelos:** a partir de pesos locais ou do Hugging Face. Iniciar, parar, reiniciar, verificações de saúde,
   verificação de memória antes do início, realocação automática quando um nó se perde, réplicas em dois nós, modelos protegidos.
 - **Motores:** vLLM e llama.cpp como imagens de contêiner compiladas para GB10 (`docker/`), além de decodificação

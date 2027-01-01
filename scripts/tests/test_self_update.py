@@ -181,7 +181,7 @@ class SelfUpdate(Base):
         self.assertEqual(gw, self.before[4])                      # шлюз, его БД и Prometheus не перезапускались
 
     def test_new_version_does_not_start(self):
-        self.rolled_back("CP не поднялся", cp='[ "$1" = serve ] && exit 1', migration="BEGIN;\nCREATE TABLE zz_new (x);\nCOMMIT;\n")
+        self.rolled_back("the manager did not start", cp='[ "$1" = serve ] && exit 1', migration="BEGIN;\nCREATE TABLE zz_new (x);\nCOMMIT;\n")
 
     def test_new_version_is_not_ready(self):
         self.rolled_back("не готова", cp='[ "$1" = serve ] && export DGX_LITELLM_URL=http://127.0.0.1:1')
@@ -202,33 +202,35 @@ class SelfUpdate(Base):
 
     def test_by_hand_good(self):
         out = self.by_hand(True, "--lan", cp="export DGX_NEW=1")
-        self.assertIn("новая версия проверена", out)
+        self.assertIn("the new version works", out)
+        self.assertNotRegex(out, "[а-яё]")                       # консоль говорит по-английски
         self.assertEqual((self.dir / "VERSION").read_text(), "99.1.0 abc1234 now\n")
         self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "0.0.0.0")      # флаги дошли
-        self.assertIn("Кто слушает:", out)
+        self.assertIn("Listening:", out)
 
     def test_by_hand_goes_back(self):
         out = self.by_hand(False, "--lan", cp='[ "$1" = serve ] && exit 1',
                            migration="BEGIN;\nCREATE TABLE zz_new (x);\nCOMMIT;\n")
-        self.assertIn("возвращена прежняя версия", out)
-        self.assertIn("CP не поднялся", out)
+        self.assertIn("the previous version is back", out)
+        self.assertNotRegex(out, "[а-яё]")
+        self.assertIn("the manager did not start", out)
         self.assertNotIn("phase=", out)
         self.assertEqual(self.before, self.look())
 
     def test_by_hand_ctrl_c(self):
         def pause(p):
             f = p / "install.sh"
-            f.write_text(f.read_text().replace('step "конфигурация"\n', 'step "конфигурация"\nsleep 100\n', 1))
+            f.write_text(f.read_text().replace('step "configuration"\n', 'step "configuration"\nsleep 100\n', 1))
         pkg = self.tree(edit=pause)
         p = subprocess.Popen(["bash", str(pkg / "install.sh"), *self.args()], env=self.env, stdout=subprocess.PIPE, text=True,
                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         said = []
         for line in p.stdout:
             said.append(line)
-            if "== конфигурация" in line:
+            if "== configuration" in line:
                 os.killpg(p.pid, signal.SIGINT)                  # как Ctrl+C: всей группе терминала
         self.assertNotEqual(p.wait(60), 0)
-        self.assertIn("возвращена прежняя версия", "".join(said))
+        self.assertIn("the previous version is back", "".join(said))
         self.settled()
         self.assertEqual(self.before, self.look())
 
@@ -240,11 +242,11 @@ class SelfUpdate(Base):
     def test_power_cut_in_the_middle(self):
         def pause(p):                                            # код уже заменён, CP остановлен
             f = p / "install.sh"
-            f.write_text(f.read_text().replace('step "конфигурация"\n', 'step "конфигурация"\nsleep 100\n', 1))
+            f.write_text(f.read_text().replace('step "configuration"\n', 'step "configuration"\nsleep 100\n', 1))
         self.package(edit=pause)
         self.api("POST", "/updates/install", {"file": NAME + ".tar"})
         end = time.monotonic() + 60
-        while self.state().get("step") != "конфигурация":
+        while self.state().get("step") != "configuration":
             self.assertLess(time.monotonic(), end, self.state())
             time.sleep(0.2)
         self.assertNotEqual(self.before[0]["VERSION"], hashlib.sha256((self.dir / "VERSION").read_bytes()).hexdigest())

@@ -47,15 +47,15 @@ class Comfy:
         if instance:
             m = next((r for r in rows if r["name"] == instance), None)
             if not m:
-                raise ToolError(f"ComfyUI «{instance}» не найден; есть: {', '.join(r['name'] for r in rows) or 'нет'}")
+                raise ToolError(f"ComfyUI '{instance}' not found; available: {', '.join(r['name'] for r in rows) or 'none'}")
             if m not in serving:
-                raise ToolError(f"ComfyUI «{instance}» не запущен (статус {m['status']})")
+                raise ToolError(f"ComfyUI '{instance}' is not running (status {m['status']})")
         elif len(serving) == 1:
             m = serving[0]
         elif not serving:
-            raise ToolError("нет запущенного ComfyUI — запустите его на странице «Модели» менеджера")
+            raise ToolError("no ComfyUI is running: start it on the manager's Models page")
         else:
-            raise ToolError(f"запущено несколько ComfyUI — укажите instance: {', '.join(r['name'] for r in serving)}")
+            raise ToolError(f"several ComfyUI are running, pass instance: {', '.join(r['name'] for r in serving)}")
         self.name, self.base = m["name"], engine_base(con, m)
         self.public = f"{public_base.rstrip('/')}/{self.name}"
 
@@ -69,7 +69,7 @@ class Comfy:
         except urllib.error.HTTPError as e:
             return e.code, e.read()
         except OSError as e:
-            raise ToolError(f"ComfyUI «{self.name}» не отвечает: {e}") from e
+            raise ToolError(f"ComfyUI '{self.name}' does not respond: {e}") from e
 
     def json(self, method: str, path: str, payload=None, ok=(200,)):
         st, b = self.call(method, path, json.dumps(payload).encode() if payload is not None else None)
@@ -90,7 +90,7 @@ class Comfy:
         st, b = self.call("POST", "/api/userdata/" + urllib.parse.quote(path, safe="") + "?overwrite=true",
                           json.dumps(data, ensure_ascii=False, indent=1).encode())
         if st != 200:
-            raise ToolError(f"не удалось сохранить {path}: HTTP {st} {b[:300].decode('utf-8', 'replace')}")
+            raise ToolError(f"could not save {path}: HTTP {st} {b[:300].decode('utf-8', 'replace')}")
 
 
 # ── шаблоны ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -169,12 +169,13 @@ class _Runs:
                 return (pid, it), "", ""
         if mine:
             i = _run_info(mine[0][1])
-            return None, "run_failed", (f"запускался, но без успеха ({len(mine)}): последний {mine[0][0]} — {i['status']}"
+            return None, "run_failed", (f"it was run but never succeeded ({len(mine)}): the last one is {mine[0][0]}, "
+                                        f"{i['status']}"
                                         + (f", {i['error']}" if i.get("error") else ""))
         other = sum(1 for pid, it in self.hist if _run_graph(it) and not _extra(it).get("dgx_workflow"))
-        return None, "not_run", ("в истории ComfyUI нет его запусков (она начинается со старта ComfyUI, записи из неё "
-                                 "можно удалить)"
-                                 + (f"; из интерфейса запускали другие графы ({other}) — см. recent_runs" if other else ""))
+        return None, "not_run", ("ComfyUI's history has no runs of it (the history begins when ComfyUI starts, and its "
+                                 "entries can be deleted)"
+                                 + (f"; other graphs were run ({other}) from the interface, see recent_runs" if other else ""))
 
     def template(self, c: Comfy, name: str, t: dict | None) -> dict | None:
         """Шаблон с учётом новых запусков в интерфейсе; сохраняется на диск — очистка истории его не теряет."""
@@ -209,9 +210,9 @@ def _run_info(item: dict) -> dict:
             out["status"] = "interrupted"
         elif ev == "execution_error":
             err = str(d.get("exception_message") or "").strip()[:500]
-            out["error"] = f"{d.get('node_type')} (узел {d.get('node_id')}): {err}"
+            out["error"] = f"{d.get('node_type')} (node {d.get('node_id')}): {err}"
             if "login" in err.lower():
-                out["error"] += " — это узел платного API comfy.org, ему нужен вход в аккаунт comfy.org в интерфейсе"
+                out["error"] += "; this node uses the paid comfy.org API and needs a comfy.org sign-in in the interface"
     return out
 
 
@@ -226,19 +227,19 @@ def _templates(c: Comfy) -> dict[str, dict]:
 def _resolve(c: Comfy, name: str) -> dict:
     """Шаблон по имени: закреплённый, иначе последний успешный запуск сохранённого workflow (тогда закрепляем)."""
     if not NAME_RE.match(name or ""):
-        raise ToolError("имя workflow: буквы, цифры, пробел, . ( ) + - _ / (до 150), как в list_workflows")
+        raise ToolError("workflow name: letters, digits, space, . ( ) + - _ / (up to 150), as in list_workflows")
     t = c.read_user(f"{TEMPLATES}/{name}.json")
     t = t if t and isinstance(t.get("prompt"), dict) else None
     if t and not t.get("auto"):
         return t
     runs = _Runs(c)
     if not t and name not in runs.saved:
-        raise ToolError(f"нет ни шаблона, ни сохранённого workflow «{name}» — см. list_workflows")
+        raise ToolError(f"no template and no saved workflow named '{name}', see list_workflows")
     if t := runs.template(c, name, t):
         return t
     why = runs.find(name)[2]
-    raise ToolError(f"workflow «{name}» пока нельзя запустить: {why}. Откройте именно его в интерфейсе ComfyUI, нажмите "
-                    "Run и дождитесь успешного окончания; либо закрепите нужный запуск: recent_runs → pin_run")
+    raise ToolError(f"workflow '{name}' cannot be run yet: {why}. Open exactly this one in the ComfyUI interface, press "
+                    "Run and wait until it succeeds, or pin the run you need: recent_runs → pin_run")
 
 
 def _inputs(prompt: dict) -> list[dict]:
@@ -259,19 +260,19 @@ def _apply(prompt: dict, params: dict) -> dict:
     for key, val in (params or {}).items():
         node_ref, _, inp = str(key).rpartition(".")
         if not node_ref or not inp:
-            raise ToolError(f"параметр «{key}»: нужен вид «<id узла или заголовок>.<вход>», например «6.text»")
+            raise ToolError(f"parameter '{key}': expected '<node id or title>.<input>', for example '6.text'")
         ids = [node_ref] if node_ref in p else \
             [nid for nid, n in p.items() if ((n.get("_meta") or {}).get("title")) == node_ref] or \
             [nid for nid, n in p.items() if n.get("class_type") == node_ref]
         if not ids:
-            raise ToolError(f"параметр «{key}»: узла «{node_ref}» нет в workflow (см. describe_workflow)")
+            raise ToolError(f"parameter '{key}': node '{node_ref}' is not in the workflow (see describe_workflow)")
         if len(ids) > 1:
-            raise ToolError(f"параметр «{key}»: под «{node_ref}» несколько узлов ({', '.join(ids)}) — укажите id")
+            raise ToolError(f"parameter '{key}': '{node_ref}' matches several nodes ({', '.join(ids)}), use the id")
         node = p[ids[0]].setdefault("inputs", {})
         if inp not in node:
-            raise ToolError(f"параметр «{key}»: у узла {ids[0]} нет входа «{inp}»; есть: {', '.join(node)}")
+            raise ToolError(f"parameter '{key}': node {ids[0]} has no input '{inp}'; it has: {', '.join(node)}")
         if isinstance(node[inp], list) and len(node[inp]) == 2 and isinstance(node[inp][1], int):
-            raise ToolError(f"параметр «{key}»: вход подключён к другому узлу — менять можно только значения")
+            raise ToolError(f"parameter '{key}': this input is connected to another node; only plain values can be changed")
         node[inp] = val
     return p
 
@@ -321,10 +322,10 @@ def t_list_workflows(c: Comfy, a: dict) -> dict:
         if g.nodes and not runs.of[pid]:
             unsaved.setdefault(frozenset(g.nodes | g.models), _run_row(c, pid, it, runs))
     out = {"instance": c.name, "workflows": items,
-           "hint": "runnable=false — причина в reason_text; нужен успешный Run именно этого workflow в интерфейсе ComfyUI"}
+           "hint": "runnable=false: reason_text says why; this very workflow needs one successful Run in the ComfyUI interface"}
     if unsaved:
         out |= {"unsaved_runs": list(unsaved.values())[:10],
-                "unsaved_hint": "эти графы запускали, но не сохранили в ComfyUI; успешный можно закрепить: "
+                "unsaved_hint": "these graphs were run but not saved in ComfyUI; a successful one can be pinned: "
                                 "pin_run(name, prompt_id)"}
     return out
 
@@ -332,24 +333,24 @@ def t_list_workflows(c: Comfy, a: dict) -> dict:
 def t_recent_runs(c: Comfy, a: dict) -> dict:
     runs = _Runs(c, max(1, min(int(a.get("limit") or 20), 100)))
     return {"instance": c.name, "runs": [_run_row(c, pid, it, runs) for pid, it in runs.hist],
-            "hint": "новые первыми; история ComfyUI хранится с его последнего старта"}
+            "hint": "newest first; ComfyUI keeps its history since its last start"}
 
 
 def t_describe_workflow(c: Comfy, a: dict) -> dict:
     t = _resolve(c, a.get("name", ""))
     return {"instance": c.name, "name": a["name"], "from_prompt_id": t.get("from_prompt_id"),
             "inputs": _inputs(t["prompt"]),
-            "usage": "run_workflow(name, params={'6.text': '…', 'KSampler.steps': 30}); ключ — key или title_key"}
+            "usage": "run_workflow(name, params={'6.text': '…', 'KSampler.steps': 30}); the key is key or title_key"}
 
 
 def t_run_workflow(c: Comfy, a: dict) -> dict:
     t = _resolve(c, a.get("name", ""))
     batch = a.get("batch") or [a.get("params") or {}]
     if not isinstance(batch, list) or not all(isinstance(x, dict) for x in batch):
-        raise ToolError("batch — список объектов параметров")
+        raise ToolError("batch must be a list of parameter objects")
     count = int(a.get("count") or 1)
     if not 1 <= count <= 100 or len(batch) * count > 200:
-        raise ToolError("count 1…100, всего запусков за вызов — не больше 200")
+        raise ToolError("count is 1…100, and one call may queue at most 200 runs")
     rnd = a.get("randomize_seed", len(batch) * count > 1)
     ids, errors = [], []
     for params in batch:
@@ -367,15 +368,15 @@ def t_run_workflow(c: Comfy, a: dict) -> dict:
                 errors.append({"params": params, "error": r.get("error"), "node_errors": r.get("node_errors")})
                 break
     if errors and not ids:
-        raise ToolError(f"ComfyUI отклонил запуск: {json.dumps(errors[0], ensure_ascii=False)[:1500]}")
+        raise ToolError(f"ComfyUI rejected the run: {json.dumps(errors[0], ensure_ascii=False)[:1500]}")
     return {"instance": c.name, "queued": len(ids), "prompt_ids": ids, "errors": errors or None,
-            "next": "get_results(prompt_ids, wait_s=…) — статус и файлы"}
+            "next": "get_results(prompt_ids, wait_s=…) returns status and files"}
 
 
 def t_get_results(c: Comfy, a: dict) -> list:
     ids = a.get("prompt_ids") or []
     if not ids or len(ids) > 200:
-        raise ToolError("prompt_ids: 1…200 id из run_workflow")
+        raise ToolError("prompt_ids: 1…200 ids from run_workflow")
     deadline = time.monotonic() + min(float(a.get("wait_s") or 0), 600)
     while True:
         q = c.json("GET", "/api/queue") or {}
@@ -400,7 +401,7 @@ def t_get_results(c: Comfy, a: dict) -> list:
     content: list = [{"type": "text", "text": json.dumps(
         {"instance": c.name, "results": [{**r, "files": [{k: v for k, v in f.items() if k != "_q"}
                                                          for f in r.get("files", [])]} for r in res],
-         "download": "url — тем же ключом: Authorization: Bearer <ключ>"}, ensure_ascii=False)}]
+         "download": "fetch url with the same key: Authorization: Bearer <key>"}, ensure_ascii=False)}]
     inline, total = min(int(a.get("inline_images") or 0), MAX_INLINE), 0
     for r in res:
         for f in r.get("files", []):
@@ -419,24 +420,24 @@ def t_get_results(c: Comfy, a: dict) -> list:
 def t_upload_image(c: Comfy, a: dict) -> dict:
     name, data = a.get("filename", ""), a.get("data_base64", "")
     if not re.match(r"^[\w.() -]{1,120}\.(png|jpe?g|webp)$", name, re.I):
-        raise ToolError("filename — имя картинки .png/.jpg/.webp без каталогов")
+        raise ToolError("filename must be a .png/.jpg/.webp image name without folders")
     try:
         raw = base64.b64decode(data, validate=True)
     except ValueError as e:
-        raise ToolError("data_base64 — не base64") from e
+        raise ToolError("data_base64 is not valid base64") from e
     if len(raw) > 50 * 1024 * 1024:
-        raise ToolError("картинка больше 50 МБ")
+        raise ToolError("the image is larger than 50 MB")
     bnd = uuid.uuid4().hex
     body = (f"--{bnd}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\n"
             f"Content-Type: application/octet-stream\r\n\r\n").encode() + raw + \
         f"\r\n--{bnd}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{bnd}--\r\n".encode()
     st, b = c.call("POST", "/api/upload/image", body, f"multipart/form-data; boundary={bnd}")
     if st != 200:
-        raise ToolError(f"загрузка не удалась: HTTP {st} {b[:300].decode('utf-8', 'replace')}")
+        raise ToolError(f"upload failed: HTTP {st} {b[:300].decode('utf-8', 'replace')}")
     r = json.loads(b)
     ref = f"{r['subfolder']}/{r.get('name')}" if r.get("subfolder") else r.get("name")
     return {"instance": c.name, "image": ref,
-            "use_as": f"значение входа image узла LoadImage: params={{'LoadImage.image': '{ref}'}}"}
+            "use_as": f"value for the image input of a LoadImage node: params={{'LoadImage.image': '{ref}'}}"}
 
 
 def t_queue_status(c: Comfy, a: dict) -> dict:
@@ -452,53 +453,53 @@ def t_queue_status(c: Comfy, a: dict) -> dict:
 def t_pin_run(c: Comfy, a: dict) -> dict:
     name, pid = a.get("name", ""), a.get("prompt_id", "")
     if not NAME_RE.match(name):
-        raise ToolError("name: буквы, цифры, пробел, . ( ) + - _ / (до 150)")
+        raise ToolError("name: letters, digits, space, . ( ) + - _ / (up to 150)")
     item = (c.json("GET", f"/api/history/{urllib.parse.quote(pid)}") or {}).get(pid)
     if not item:
-        raise ToolError("запуска с таким prompt_id нет в истории ComfyUI — см. recent_runs")
+        raise ToolError("ComfyUI's history has no run with this prompt_id, see recent_runs")
     if (i := _run_info(item))["status"] != "success":
-        raise ToolError(f"запуск не успешен ({i['status']}{': ' + i['error'] if i.get('error') else ''}) — закрепить можно "
-                        "только успешный")
+        raise ToolError(f"the run did not succeed ({i['status']}{': ' + i['error'] if i.get('error') else ''}); only a "
+                        "successful run can be pinned")
     c.write_user(f"{TEMPLATES}/{name}.json", {"name": name, "workflow_id": _run_workflow_id(item),
                                               "from_prompt_id": pid, "saved_at_ms": int(time.time() * 1000),
                                               "prompt": item["prompt"][2]})
     return {"instance": c.name, "pinned": name, "inputs": len(_inputs(item["prompt"][2]))}
 
 
-_INST = {"instance": {"type": "string", "description": "имя ComfyUI в менеджере; не нужно, если запущен один"}}
+_INST = {"instance": {"type": "string", "description": "name of the ComfyUI in the manager; not needed when only one is running"}}
 TOOLS = {
-    "list_workflows": (t_list_workflows, "Workflow ComfyUI, которые можно запускать: сохранённые в интерфейсе и "
-                       "закреплённые шаблоны. runnable=false — причина в reason_text. unsaved_runs — графы, которые "
-                       "запускали, но не сохранили: успешный можно закрепить через pin_run.",
+    "list_workflows": (t_list_workflows, "ComfyUI workflows you can run: saved in the interface and "
+                       "pinned templates. runnable=false: reason_text says why. unsaved_runs: graphs that were "
+                       "run but not saved; a successful one can be pinned with pin_run.",
                        {"type": "object", "properties": {**_INST}}),
-    "recent_runs": (t_recent_runs, "Последние запуски в ComfyUI (из интерфейса и от агентов): статус, ошибка узла, какой "
-                    "workflow, файлы. Только чтение.",
+    "recent_runs": (t_recent_runs, "Latest ComfyUI runs (from the interface and from agents): status, node error, which "
+                    "workflow, files. Read only.",
                     {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100},
                                                       **_INST}}),
-    "describe_workflow": (t_describe_workflow, "Изменяемые входы workflow (промпты, seed, steps, размер, картинка): "
-                          "ключи для params и текущие значения.",
+    "describe_workflow": (t_describe_workflow, "Inputs of a workflow that can be changed (prompts, seed, steps, size, image): "
+                          "keys for params and the current values.",
                           {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, **_INST}}),
-    "run_workflow": (t_run_workflow, "Поставить запуски workflow в очередь ComfyUI. params — {'<id узла|заголовок>."
-                     "<вход>': значение}; batch — список таких params (по запуску на каждый); count — повторов на "
-                     "каждый; при нескольких запусках seed случайные (randomize_seed=false — как в шаблоне).",
+    "run_workflow": (t_run_workflow, "Queue runs of a workflow in ComfyUI. params: {'<node id or title>."
+                     "<input>': value}; batch: a list of such params (one run for each); count: repeats of "
+                     "each; with several runs the seeds are random (randomize_seed=false keeps the template's).",
                      {"type": "object", "required": ["name"], "properties": {
                          "name": {"type": "string"}, "params": {"type": "object"},
                          "batch": {"type": "array", "items": {"type": "object"}},
                          "count": {"type": "integer", "minimum": 1, "maximum": 100},
                          "randomize_seed": {"type": "boolean"}, **_INST}}),
-    "get_results": (t_get_results, "Статус запусков и файлы результатов (url через прокси менеджера, тот же ключ). "
-                    "wait_s — подождать окончания до N секунд; inline_images — вернуть до N картинок прямо в ответе.",
+    "get_results": (t_get_results, "Status of runs and their result files (url goes through the manager's proxy, same key). "
+                    "wait_s: wait up to N seconds for them to finish; inline_images: return up to N images in the reply.",
                     {"type": "object", "required": ["prompt_ids"], "properties": {
                         "prompt_ids": {"type": "array", "items": {"type": "string"}},
                         "wait_s": {"type": "number", "minimum": 0, "maximum": 600},
                         "inline_images": {"type": "integer", "minimum": 0, "maximum": MAX_INLINE}, **_INST}}),
-    "upload_image": (t_upload_image, "Загрузить входную картинку в ComfyUI (input/) для узла LoadImage.",
+    "upload_image": (t_upload_image, "Upload an input image to ComfyUI (input/) for a LoadImage node.",
                      {"type": "object", "required": ["filename", "data_base64"], "properties": {
                          "filename": {"type": "string"}, "data_base64": {"type": "string"}, **_INST}}),
-    "queue_status": (t_queue_status, "Очередь ComfyUI (идёт/ждёт) и свободная видеопамять.",
+    "queue_status": (t_queue_status, "ComfyUI queue (running and waiting) and free GPU memory.",
                      {"type": "object", "properties": {**_INST}}),
-    "pin_run": (t_pin_run, "Закрепить конкретный прошлый запуск как шаблон под именем (история ComfyUI теряется при "
-                "перезапуске, шаблон — нет).",
+    "pin_run": (t_pin_run, "Pin one past run as a named template (ComfyUI loses its history on "
+                "restart, a template stays).",
                 {"type": "object", "required": ["name", "prompt_id"], "properties": {
                     "name": {"type": "string"}, "prompt_id": {"type": "string"}, **_INST}}),
 }
@@ -517,9 +518,9 @@ def handle(con: sqlite3.Connection, msg: dict, who: str, public_base: str) -> di
         return ok({"protocolVersion": params.get("protocolVersion") or PROTOCOL,
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": "aipossum-comfyui", "version": "1"},
-                   "instructions": "ComfyUI менеджера AIPossum: list_workflows → describe_workflow → run_workflow "
-                                   "(params/batch) → get_results(wait_s). Workflow должен быть хоть раз успешно "
-                                   "запущен в интерфейсе ComfyUI; если он не runnable — recent_runs."})
+                   "instructions": "ComfyUI of AIPossum Manager: list_workflows → describe_workflow → run_workflow "
+                                   "(params/batch) → get_results(wait_s). A workflow must have run successfully "
+                                   "at least once in the ComfyUI interface; if it is not runnable, see recent_runs."})
     if method == "ping":
         return ok({})
     if method == "tools/list":
@@ -527,7 +528,7 @@ def handle(con: sqlite3.Connection, msg: dict, who: str, public_base: str) -> di
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
         if name not in TOOLS:
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"нет инструмента {name}"}}
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"no such tool: {name}"}}
         t0 = time.monotonic()
         try:
             c = Comfy(con, args.get("instance"), public_base)
@@ -538,4 +539,4 @@ def handle(con: sqlite3.Connection, msg: dict, who: str, public_base: str) -> di
         except ToolError as e:
             log.info("comfy mcp %s %s: %s", who, name, e)
             return ok({"content": [{"type": "text", "text": str(e)}], "isError": True})
-    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"метод {method} не поддерживается"}}
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method {method} is not supported"}}

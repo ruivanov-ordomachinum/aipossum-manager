@@ -67,7 +67,7 @@ func httpClient(o Options) (*http.Client, error) {
 		}
 		p := x509.NewCertPool()
 		if !p.AppendCertsFromPEM(b) {
-			return nil, errors.New("--cacert не разобран")
+			return nil, errors.New("--cacert cannot be parsed")
 		}
 		tc.RootCAs = p
 	} else {
@@ -80,7 +80,7 @@ func Join(ctx context.Context, o Options) (state.Config, error) {
 	var cfg state.Config
 	u, err := url.Parse(strings.TrimRight(o.CPURL, "/"))
 	if err != nil || u.Host == "" {
-		return cfg, fmt.Errorf("--cp: ожидается http://host:8080 или https://host:8443")
+		return cfg, fmt.Errorf("--cp: expected http://host:8080 or https://host:8443")
 	}
 	if o.GRPCAddr == "" {
 		o.GRPCAddr = net.JoinHostPort(u.Hostname(), "18443")
@@ -112,17 +112,17 @@ func Join(ctx context.Context, o Options) (state.Config, error) {
 		var e apiError
 		_ = json.Unmarshal(raw, &e)
 		if strings.Contains(e.Error.Message, "pairing_code") && resp.StatusCode == http.StatusBadRequest {
-			return cfg, errors.New("менеджер на первом узле старее этого агента — сначала обновите менеджер (0.4.3 или новее)")
+			return cfg, errors.New("the manager on the first node is older than this agent: update the manager first (0.4.3 or newer)")
 		}
 		return cfg, fmt.Errorf("pair: HTTP %d %s: %s", resp.StatusCode, e.Error.Code, e.Error.Message)
 	}
 	var pr pairResponse
 	if err := json.Unmarshal(raw, &pr); err != nil {
-		return cfg, fmt.Errorf("pair: ответ не разобран: %w", err)
+		return cfg, fmt.Errorf("pair: cannot parse the answer: %w", err)
 	}
 	if !hmac.Equal([]byte(pr.Proof), []byte(proof(code, "cp", string(pubPEM), pr.NodeID, pr.CertPEM, pr.CAPEM))) {
-		return cfg, errors.New("ответ не подтвердил знание кода: это не ваш менеджер или ответ подменили по пути. " +
-			"Ничего не сохранено; проверьте адрес и кабель прямого линка и получите новый код")
+		return cfg, errors.New("the answer did not prove that it knows the code: this is not your manager, or the answer was changed on the way. " +
+			"Nothing was saved; check the address and the direct link cable, then get a new code")
 	}
 	if err := o.Store.SaveCA([]byte(pr.CAPEM)); err != nil {
 		return cfg, err

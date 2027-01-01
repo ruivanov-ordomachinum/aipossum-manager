@@ -14,7 +14,7 @@ LiteLLM compatibile con OpenAI con chiavi API. Telemetria, avvisi e una suite di
 
 ## Funzionalità
 
-- **Dashboard (EN/RU, chiaro/scuro):** nodi, grafici di GPU/CPU/memoria/temperatura, throughput per modello, avvisi.
+- **Dashboard (10 lingue, chiaro/scuro):** nodi, grafici di GPU/CPU/memoria/temperatura, throughput per modello, avvisi.
 - **Modelli:** da pesi locali o da Hugging Face. Avvio, arresto, riavvio, controlli di salute, verifica della memoria
   prima dell’avvio, spostamento automatico se un nodo si perde, repliche su due nodi, modelli protetti.
 - **Motori:** vLLM e llama.cpp come immagini container compilate per GB10 (`docker/`), più la decodifica speculativa

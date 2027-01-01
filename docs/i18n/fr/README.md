@@ -15,7 +15,7 @@ benchmarks sont incluses.
 
 ## Fonctionnalités
 
-- **Tableau de bord (EN/RU, clair/sombre) :** nœuds, graphiques GPU/CPU/mémoire/température, débit par modèle, alertes.
+- **Tableau de bord (10 langues, clair/sombre) :** nœuds, graphiques GPU/CPU/mémoire/température, débit par modèle, alertes.
 - **Modèles :** à partir de poids locaux ou de Hugging Face. Démarrage, arrêt, redémarrage, contrôles de santé,
   vérification de la mémoire avant le démarrage, déplacement automatique en cas de perte d’un nœud, répliques sur deux
   nœuds, modèles protégés.

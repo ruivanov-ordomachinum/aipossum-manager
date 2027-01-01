@@ -52,7 +52,7 @@ flowchart LR
 | **Gateway** (`dgx-gateway`) | LiteLLM-Container, OpenAI-kompatible API auf `:4000/v1`. Virtuelle Schlüssel, Routen mit Fallback, Anfrageprotokoll. Modelle und Schlüssel liegen in einem eigenen Postgres (`dgx-gateway-db`), das die Steuerzentrale verwaltet; Start und Stopp eines Modells starten das Gateway daher nicht neu. | Knoten 1 |
 | **Prometheus** (`dgx-prometheus`) | Einziger Metrikspeicher (30 Tage). Findet Engine-Ziele per HTTP-Service-Discovery der Steuerzentrale; Alarmregeln werden aus der Registry erzeugt. | Knoten 1 |
 | **Engines** | Ein Container je laufendem Modell, aus einem Image je `engine:version` (vLLM, llama.cpp, ComfyUI). Mehrere Versionen einer Engine laufen nebeneinander. Ports 18000–18999. | Beliebiger Knoten |
-| **Dashboard** (`ui/`) | Single-Page-App mit React + Vite, ausgeliefert von der Steuerzentrale. Englisch/Russisch, helles/dunkles Design. | Browser |
+| **Dashboard** (`ui/`) | Single-Page-App mit React + Vite, ausgeliefert von der Steuerzentrale. Zehn Sprachen, helles/dunkles Design. | Browser |
 | **Optionale Dienste** | SearXNG für die Websuche im Test-Chat (`127.0.0.1:18888`), ein Python-Sandbox-Container für Code-Tests im Benchmark (ohne Netz). | Knoten 1 |
 
 ## Netzwerk und Ports

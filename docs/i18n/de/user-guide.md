@@ -5,8 +5,8 @@
 
 Das Dashboard öffnet sich unter `https://<knoten>:8443` (oder `https://localhost:8443` über einen Tunnel). Melden Sie
 sich mit dem Konto an, das der Installer angelegt hat (`admin`, Passwort in `~/dgx/admin.pw`), und ändern Sie das
-Passwort. Sprache (Englisch oder Russisch) und Design (hell, dunkel oder wie das System) werden in der oberen Leiste
-gewählt und je Benutzer gespeichert. Die Oberfläche gibt es auf Englisch und Russisch; die Namen der Seiten und
+Passwort. Sprache (zehn stehen zur Wahl) und Design (hell, dunkel oder wie das System) werden in der oberen Leiste
+gewählt und je Benutzer gespeichert. Die Namen der Seiten und
 Schaltflächen stehen hier so, wie sie in der englischen Oberfläche heißen.
 
 **Rollen.** *Viewer* sehen alles außer Geheimnissen. *Operators* starten und stoppen zusätzlich Modelle, nutzen den

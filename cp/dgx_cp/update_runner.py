@@ -30,6 +30,20 @@ from pathlib import Path
 # всё, что меняет install.sh, кроме data/ и состояния агента
 PROGRAM = (".venv", "cp", "db", "scripts", "docker", "ui/dist", "agent/dist", "openapi.yaml", "VERSION",
            "cp.env", "cp.local.env", ".aipossum-install")
+# причины в state.json — русские, как все сообщения менеджера (их переводит страница); консоль говорит по-английски
+CONSOLE = {
+    "новая версия не отвечает": "the new version does not respond",
+    "новая версия не готова: не отвечает шлюз или Prometheus":
+        "the new version is not ready: the gateway or Prometheus does not respond",
+    "агент этого узла не вышел на связь с новой версией": "this node's agent did not connect to the new version",
+    "новая версия перестала отвечать": "the new version stopped responding",
+    "обновление не началось, ничего не изменено: ": "the update did not start, nothing was changed: ",
+    "прервано с клавиатуры": "interrupted from the keyboard",
+    "; возврат: ": "; going back: ",
+    "; прежняя версия возвращена, но не отвечает — ": "; the previous version was put back but does not respond: ",
+    " Её копия: ": " Its copy: ",
+    ": код ": ": code ",
+}
 INSTALL_LIMIT_S = 3600         # install.sh может скачивать образы служб
 
 
@@ -60,6 +74,8 @@ class Runner:
 
     def say(self, text: str) -> None:
         if self.console:
+            for ru, en in CONSOLE.items():
+                text = text.replace(ru, en)
             with contextlib.suppress(OSError):              # терминал мог закрыться, обновление от этого не зависит
                 print(text, flush=True)
 
@@ -180,7 +196,7 @@ class Runner:
 
     def check(self, ready_before: bool, agent_before: bool) -> None:
         self.save(step="проверка новой версии")
-        self.say("\n== проверка новой версии (до нескольких минут)")
+        self.say("\n== checking the new version (up to a few minutes)")
         if not self.until(lambda: self.get("/healthz") is not None, 60):
             raise Failed("новая версия не отвечает")
         if ready_before and not self.until(lambda: self.get("/readyz") is not None):
@@ -204,16 +220,16 @@ class Runner:
             self.rollback(str(e) or repr(e))
             return
         self.finish("done", None)
-        self.say("  ✓ новая версия проверена; прежняя больше не нужна и удалена")
+        self.say("  ✓ the new version works; the previous one is no longer needed and was removed")
 
     def rollback(self, why: str) -> None:
         if self.st["phase"] == "installing" and self.backups() == self.st["backups_before"] \
                 and self.systemctl("is-active", self.cp) and self.get("/healthz") is not None:
             self.finish("rolled_back", why)                 # install.sh остановился на проверках, CP не трогал
-            self.say("\nНичего не изменено, прежняя версия работает.")
+            self.say("\nNothing was changed, the previous version is running.")
             return
         self.save(phase="rolling_back", step="возврат прежней версии", error=why)
-        self.say(f"\nНовая версия не заработала: {why}\n== возврат прежней версии")
+        self.say(f"\nThe new version did not work: {why}\n== going back to the previous version")
         try:
             self.restore()
             ok = self.until(lambda: self.get("/healthz") is not None, 60)
@@ -221,7 +237,7 @@ class Runner:
             ok, why = False, f"{why}; возврат: {e}"
         if ok:
             self.finish("rolled_back", why)
-            self.say(f"FAIL: возвращена прежняя версия, она работает. Причина: {why}\n      журнал установки: {self.log}")
+            self.say(f"FAIL: the previous version is back and running. Reason: {why}\n      installation log: {self.log}")
         else:
             self.finish("failed", f"{why}; прежняя версия возвращена, но не отвечает — journalctl --user -u {self.cp} -n 50."
                         f" Её копия: {self.snap}", keep=True)

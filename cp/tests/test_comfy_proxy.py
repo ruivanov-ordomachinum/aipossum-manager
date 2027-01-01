@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import socket
 import threading
 import time
@@ -76,7 +77,7 @@ def proxy(app, admin, fake_comfy):
 
 def test_login_required_and_roles(app, admin, proxy):
     r = proxy.get("/comfy/", headers={"accept": "text/html"})
-    assert r.status_code == 401 and "Войти" in r.text
+    assert r.status_code == 401 and "Sign in to AIPossum Manager" in r.text
     assert proxy.get("/comfy/prompt").status_code == 401
     app.state.auth.create_user("viewer", "viewer-password-1", "viewer")
     v = TestClient(app)                                                   # без lifespan: тот же CP, что у admin
@@ -141,11 +142,29 @@ def test_expired_key_and_disabled_owner(app, admin, proxy):
         assert proxy.get("/comfy/prompt", headers=h).status_code == 401      # истёк
 
 
+def test_pages_speak_the_users_language(app, admin, proxy):
+    """Страницы прокси живут вне дашборда: язык — из настроек пользователя, до входа — из браузера, иначе английский."""
+    from dgx_cp import comfy_texts
+
+    html = {"accept": "text/html"}
+    assert "anmelden" in proxy.get("/comfy/", headers={**html, "accept-language": "de-AT,de;q=0.9,en;q=0.5"}).text
+    assert "Войти" in proxy.get("/comfy/", headers={**html, "accept-language": "ru"}).text
+    assert "Sign in" in proxy.get("/comfy/", headers={**html, "accept-language": "tlh;q=x,,"}).text
+    admin.patch("/api/v1/auth/me/prefs", json={"lang": "fr"})
+    proxy.cookies.set("dgx_session", admin.cookies["dgx_session"])
+    assert "introuvable" in proxy.get("/nope/", headers={"accept-language": "de"}).text
+    holes = {k: sorted(re.findall(r"{\w+}", v["en"])) for k, v in comfy_texts.TEXTS.items()}
+    for key, by_lang in comfy_texts.TEXTS.items():
+        assert set(by_lang) == set(comfy_texts.LANGS), key
+        for lang, text in by_lang.items():
+            assert sorted(re.findall(r"{\w+}", text)) == holes[key], (key, lang)
+
+
 def test_not_serving(app, admin, proxy):
     _model(app, 1, name="comfy-off", status="stopped")
     proxy.cookies.set("dgx_session", admin.cookies["dgx_session"])
     r = proxy.get("/comfy-off/")
-    assert r.status_code == 503 and "не запущен" in r.text
+    assert r.status_code == 503 and "is not running" in r.text
     assert proxy.get("/nope/").status_code == 404
     _model(app, 1, name="comfy-dead")                                        # «работает», но порт не отвечает
     assert proxy.get("/comfy-dead/").status_code == 502

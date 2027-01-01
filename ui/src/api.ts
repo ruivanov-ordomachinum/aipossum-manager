@@ -1,5 +1,7 @@
 
-import { locale, tr } from "./i18n";// Клиент REST /api/v1 (openapi.yaml). Аутентификация UI — session-cookie dgx_session (same-origin).
+import { locale, tr, trMsg, type Lang } from "./i18n";
+import { localize } from "./messages";
+// Клиент REST /api/v1 (openapi.yaml). Аутентификация UI — session-cookie dgx_session (same-origin).
 
 export type Role = "viewer" | "operator" | "admin";
 export interface User {
@@ -8,7 +10,7 @@ export interface User {
   prefs?: UserPrefs;
 }
 /** Настройки интерфейса в профиле; нет поля — тема системы, язык браузера. */
-export interface UserPrefs { theme?: "light" | "dark" | "system"; lang?: "ru" | "en" }
+export interface UserPrefs { theme?: "light" | "dark" | "system"; lang?: Lang }
 export interface Node {
   id: string; name: string; status: "online" | "degraded" | "offline"; address?: string;
   last_seen_ms?: number; paired_at_ms?: number; agent_version?: string; gpu_capability?: string;
@@ -47,7 +49,8 @@ export interface Model {
   env?: Record<string, string>; aliases?: string[]; budget_bytes?: number; node_ids?: string[];
   serving_port?: number; error?: string; updated_at_ms?: number; protected?: boolean;
   quant?: string; batch_size?: number; n_gpu_layers?: number; placement_node_id?: string;
-  relocation_policy?: "migrate" | "stop"; progress?: { pct: number; message: string };
+  relocation_policy?: "migrate" | "stop"; progress?: { pct: number; message: string; raw?: string };   // raw — исходное сообщение, если переведено
+  stopping?: { action: "stop" | "restart" | "reload"; since_ms: number };   // агент ещё не подтвердил, status прежний
   replica_of?: string; replicas?: string[];
   weights: Weights;
 }
@@ -170,9 +173,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = data?.error ?? {};
-    throw new ApiError(r.status, e.code ?? "internal", e.message ?? `HTTP ${r.status}`, e.details);
+    throw new ApiError(r.status, e.code ?? "internal", e.message ? trMsg(e.message) : `HTTP ${r.status}`, localize(e.details, trMsg, true) as ApiError["details"]);
   }
-  return data as T;
+  return localize(data, trMsg) as T;
 }
 
 export interface Sampling {
@@ -193,7 +196,7 @@ async function chatStream(id: string, body: { messages: ChatMsg[]; max_tokens: n
   });
   if (!r.ok || !r.body) {
     const e = (await r.json().catch(() => ({})))?.error ?? {};
-    throw new ApiError(r.status, e.code ?? "internal", e.message ?? `HTTP ${r.status}`, e.details);
+    throw new ApiError(r.status, e.code ?? "internal", e.message ? trMsg(e.message) : `HTTP ${r.status}`, localize(e.details, trMsg, true) as ApiError["details"]);
   }
   const rd = r.body.getReader();
   const dec = new TextDecoder();
@@ -211,8 +214,8 @@ async function chatStream(id: string, body: { messages: ChatMsg[]; max_tokens: n
       if (data === "[DONE]") return;
       let j: { choices?: { delta?: Record<string, string> }[]; usage?: ChatDelta["usage"]; error?: { message?: string }; dgx_tool?: ChatTool };
       try { j = JSON.parse(data); } catch { continue; }
-      if (j.dgx_tool) { onDelta({ tool: j.dgx_tool }); continue; }
-      if (j.error) throw new ApiError(502, "engine", j.error.message ?? tr("ошибка движка"));
+      if (j.dgx_tool) { onDelta({ tool: localize(j.dgx_tool, trMsg) as ChatTool }); continue; }
+      if (j.error) throw new ApiError(502, "engine", j.error.message ? trMsg(j.error.message) : tr("ошибка движка"));
       const d = j.choices?.[0]?.delta ?? {};
       const reasoning = d.reasoning_content ?? d.reasoning;
       if (d.content || reasoning) onDelta({ content: d.content || undefined, reasoning: reasoning || undefined });

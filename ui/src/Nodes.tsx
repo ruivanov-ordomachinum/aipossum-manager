@@ -142,7 +142,7 @@ function AgentUpdateCell({ n, admin, onUpdate }: { n: Node; admin: boolean; onUp
   const u = n.agent_update!;
   if (u.running) {
     return <div className="small" role="status">
-      <div className="dim">{tr("обновление до {0}", u.version)}: {tr(u.running.message ?? "ожидание агента")}</div>
+      <div className="dim">{tr("обновление до {0}", u.version)}: {u.running.message ?? tr("ожидание агента")}</div>
       <div className="bar"><i style={{ width: `${Math.max(3, u.running.progress_pct ?? 0)}%`, background: "var(--warn)" }} /></div>
     </div>;
   }
@@ -150,7 +150,7 @@ function AgentUpdateCell({ n, admin, onUpdate }: { n: Node; admin: boolean; onUp
     {u.error && <div className="err">{tr("Не обновлён:")} {u.error}</div>}
     {admin && u.can && <button className="btn" onClick={onUpdate}>{u.error ? tr("Повторить обновление") : tr("Обновить до {0}", u.version)}</button>}
     {!u.can && n.status !== "offline" && <div className="dim">{u.note
-      ? <>{tr("Есть {0}, но отсюда не обновить:", u.version)} {tr(u.note)}</>
+      ? <>{tr("Есть {0}, но отсюда не обновить:", u.version)} {u.note}</>
       : tr("Есть {0}. Эту версию агента нужно один раз обновить вручную, дальше — кнопкой здесь.", u.version)}</div>}
   </div>;
 }

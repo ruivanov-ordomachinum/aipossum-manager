@@ -49,7 +49,7 @@ flowchart LR
 | **Gateway** (`dgx-gateway`) | LiteLLM container, OpenAI-compatible API on `:4000/v1`. Virtual keys, routes with fallback, a request log. Models and keys live in its own Postgres (`dgx-gateway-db`), managed by the control plane, so starting or stopping a model does not restart the gateway. | Node 1 |
 | **Prometheus** (`dgx-prometheus`) | The only metrics store (30 days). It finds engine targets through HTTP service discovery from the control plane; alert rules are generated from the registry. | Node 1 |
 | **Engines** | One container per running model, from an image per `engine:version` (vLLM, llama.cpp, ComfyUI). Several versions of one engine can run side by side. Ports 18000–18999. | Any node |
-| **Dashboard** (`ui/`) | React + Vite single-page app, served by the control plane. English/Russian, light/dark theme. | Browser |
+| **Dashboard** (`ui/`) | React + Vite single-page app, served by the control plane. Ten languages, light/dark theme. | Browser |
 | **Optional services** | SearXNG for web search in the test chat (`127.0.0.1:18888`), a Python sandbox container for benchmark code tests (no network). | Node 1 |
 
 ## Network and ports

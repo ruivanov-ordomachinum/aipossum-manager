@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import socket
 import threading
 import time
@@ -182,8 +183,8 @@ def test_workflows_runs_results(mcp, fake):
     _, one = mcp.tool("run_workflow", name="txt2img", params={"KSampler.steps": 8})
     assert fake.queued[-1]["3"]["inputs"] == {"seed": 1, "steps": 8, "model": ["4", 0]}  # один запуск — сид шаблона
 
-    for bad, msg in (({"3.model": "x"}, "другому узлу"), ({"Nope.text": 1}, "нет в workflow"),
-                     ({"6.nope": 1}, "нет входа"), ({"6.text": "bad"}, "отклонил")):
+    for bad, msg in (({"3.model": "x"}, "another node"), ({"Nope.text": 1}, "not in the workflow"),
+                     ({"6.nope": 1}, "has no input"), ({"6.text": "bad"}, "rejected")):
         res, err = mcp.tool("run_workflow", name="txt2img", params=bad)
         assert res["isError"] and msg in err, err
 
@@ -211,7 +212,7 @@ def test_upload_pin_queue_instance(app, mcp, fake):
     _, q = mcp.tool("queue_status")
     assert q["vram_free_gib"] == 50.0 and q["comfyui"] == "0.50.0"
     res, err = mcp.tool("queue_status", instance="other")
-    assert res["isError"] and "не найден" in err
+    assert res["isError"] and "not found" in err
     _model(app, fake.port, name="comfy2")                                           # два запущенных — нужен instance
     res, err = mcp.tool("queue_status")
     assert res["isError"] and "instance" in err
@@ -231,7 +232,7 @@ def test_reasons_recent_and_unsaved(mcp, fake):
     run("u2", wf("wf-api", "OpenAIGPTImageNodeV2"), "error", [login])
     _, wfs = mcp.tool("list_workflows")
     never = next(w for w in wfs["workflows"] if w["name"] == "never run")
-    assert never["reason"] == "not_run" and "другие графы (3)" in never["reason_text"]
+    assert never["reason"] == "not_run" and "other graphs were run (3)" in never["reason_text"]
     assert [(r["prompt_id"], r["status"]) for r in wfs["unsaved_runs"]] == [("u2", "error"), ("u1", "success")]
     _, rec = mcp.tool("recent_runs", limit=10)
     assert [(r["prompt_id"], r["workflow"], r["saved"]) for r in rec["runs"]] == [
@@ -239,7 +240,7 @@ def test_reasons_recent_and_unsaved(mcp, fake):
     assert "comfy.org" in rec["runs"][0]["error"] and rec["runs"][0]["finished_at"].startswith("2026-12-")
 
     res, err = mcp.tool("pin_run", name="api", prompt_id="u2")
-    assert res["isError"] and "только успешный" in err
+    assert res["isError"] and "only a successful run" in err
     assert mcp.tool("pin_run", name="z-image", prompt_id="u1")[1]["pinned"] == "z-image"
     _, one = mcp.tool("run_workflow", name="z-image")
     row = mcp.tool("recent_runs", limit=100)[1]["runs"][0]
@@ -291,3 +292,19 @@ def test_match_by_graph_not_only_id(mcp, fake):
     assert st["fox"] and not st["dog"]
     fake.history.clear()
     assert state() == st                                                            # list_workflows уже закрепил
+
+
+def test_agents_get_english_texts():
+    """Инструменты читают модели и клиенты на любых языках: всё, что уходит агенту, — на английском."""
+    import ast
+    import inspect
+
+    from dgx_cp import comfy_mcp
+
+    tree = ast.parse(inspect.getsource(comfy_mcp))
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and n.body and isinstance(n.body[0], ast.Expr)}
+    left = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            and id(n) not in docs and re.search("[а-яё]", n.value, re.I)]
+    assert left == []

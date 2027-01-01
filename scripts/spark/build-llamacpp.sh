@@ -14,13 +14,13 @@ if [ -z "$REF" ]; then
   REF=$(git ls-remote --tags --refs https://github.com/ggml-org/llama.cpp.git 'b*' | sed 's|.*refs/tags/||' \
         | grep -E '^b[0-9]+$' | sort -V | tail -1)
 fi
-[[ "$REF" =~ ^b[0-9]+$ ]] || { echo "FAIL: тег вида bNNNNN, получено: $REF"; exit 1; }
-[ "${REF#b}" -ge "$MIN" ] || { echo "FAIL: $REF старше b$MIN (DeepSeek-V4.1 не загрузится)"; exit 1; }
+[[ "$REF" =~ ^b[0-9]+$ ]] || { echo "FAIL: expected a tag like bNNNNN, got: $REF"; exit 1; }
+[ "${REF#b}" -ge "$MIN" ] || { echo "FAIL: $REF is older than b$MIN (DeepSeek-V4.1 would not load)"; exit 1; }
 FREE=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
-[ "$FREE" -ge 12 ] || { echo "FAIL: доступно ${FREE} GiB памяти — сборке нужно ~12; остановите модель"; exit 1; }
+[ "$FREE" -ge 12 ] || { echo "FAIL: ${FREE} GiB of memory available, the build needs about 12; stop a model first"; exit 1; }
 IMG="dgx-kit/llamacpp:${TAG:-${REF}-gb10}"
-echo "сборка $IMG (JOBS=${JOBS:-3}, ~30–60 мин)…"
+echo "building $IMG (JOBS=${JOBS:-3}, about 30–60 min)…"
 docker build --build-arg LLAMA_REF="$REF" --build-arg JOBS="${JOBS:-3}" --build-arg OS_UPGRADE="${OS_UPGRADE:-1}" -t "$IMG" docker/llamacpp-gb10
-echo "проверка:"
+echo "check:"
 docker run --rm --network none --gpus all "$IMG" --version 2>&1 | tail -3
 echo "OK: $IMG"

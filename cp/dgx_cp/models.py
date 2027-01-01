@@ -125,7 +125,17 @@ def model_out(con: sqlite3.Connection, m: sqlite3.Row) -> dict:
         res = json.loads(op["result"]) if op and op["result"] else {}
         if res.get("message"):
             out["progress"] = {"pct": res.get("progress_pct", 0), "message": res["message"]}
+    if m["status"] in ("queued", "loading", "serving") and (op := pending_stop(con, m["id"])):
+        p = json.loads(op["payload"])           # до подтверждения агента статус прежний: контейнер ещё жив
+        out["stopping"] = {"action": p.get("action", "restart") if p.get("then") else "stop", "since_ms": op["created_at_ms"]}
     return {k: v for k, v in out.items() if v is not None}
+
+
+def pending_stop(con: sqlite3.Connection, model_id: str) -> sqlite3.Row | None:
+    """Остановка (или перезапуск), которую агент ещё не подтвердил; stray — лишний контейнер на прежнем узле, не она."""
+    return con.execute("SELECT * FROM operation WHERE kind='stop' AND status IN ('queued','running')"
+                       " AND json_extract(payload,'$.model_id')=? AND json_extract(payload,'$.stray') IS NULL"
+                       " ORDER BY created_at_ms LIMIT 1", (model_id,)).fetchone()
 
 
 def _spec_out(con: sqlite3.Connection, m: sqlite3.Row) -> dict | None:

@@ -15,7 +15,7 @@ und eine Benchmark-Suite sind enthalten.
 
 ## Funktionen
 
-- **Dashboard (EN/RU, hell/dunkel):** Knoten, Diagramme für GPU/CPU/Speicher/Temperatur, Durchsatz je Modell, Alarme.
+- **Dashboard (10 Sprachen, hell/dunkel):** Knoten, Diagramme für GPU/CPU/Speicher/Temperatur, Durchsatz je Modell, Alarme.
 - **Modelle:** aus lokalen Gewichten oder von Hugging Face. Starten, Stoppen, Neustarten, Health-Checks, eine
   Speicherprüfung vor dem Start, automatischer Umzug bei Ausfall eines Knotens, Replikate auf zwei Knoten, geschützte Modelle.
 - **Engines:** vLLM und llama.cpp als für GB10 gebaute Container-Images (`docker/`), dazu spekulatives Decoding

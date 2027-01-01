@@ -4,9 +4,8 @@
 # Guía del panel
 
 El panel se abre en `https://<nodo>:8443` (o `https://localhost:8443` a través de un túnel). Inicia sesión con la
-cuenta que creó el instalador (`admin`, contraseña en `~/dgx/admin.pw`) y cambia la contraseña. El idioma (inglés o
-ruso) y el tema (claro, oscuro o el del sistema) se eligen en la barra superior y se guardan por usuario. La interfaz
-existe en inglés y en ruso; los nombres de páginas y botones aparecen aquí tal como se ven en la interfaz en inglés.
+cuenta que creó el instalador (`admin`, contraseña en `~/dgx/admin.pw`) y cambia la contraseña. El idioma (hay
+diez) y el tema (claro, oscuro o el del sistema) se eligen en la barra superior y se guardan por usuario. Los nombres de páginas y botones aparecen aquí tal como se ven en la interfaz en inglés.
 
 **Roles.** Los *viewers* lo ven todo salvo los secretos. Los *operators* además inician y detienen modelos, usan el
 chat y lanzan benchmarks. Los *admins* además gestionan nodos, motores, claves de la pasarela, usuarios, la red de los

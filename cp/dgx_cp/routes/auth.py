@@ -74,7 +74,7 @@ class PrefsPatch(BaseModel):
     """Настройки интерфейса — только свои; null у поля — вернуть умолчание (тема системы, язык браузера)."""
     model_config = ConfigDict(extra="forbid")
     theme: Literal["light", "dark", "system"] | None = None
-    lang: Literal["ru", "en"] | None = None
+    lang: Literal["en", "ru", "de", "fr", "es", "it", "pt", "zh", "ja", "ko"] | None = None
 
 
 @router.patch("/me/prefs")

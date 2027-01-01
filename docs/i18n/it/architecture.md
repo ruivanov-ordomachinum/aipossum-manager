@@ -52,7 +52,7 @@ flowchart LR
 | **Gateway** (`dgx-gateway`) | Container LiteLLM, API compatibile con OpenAI su `:4000/v1`. Chiavi virtuali, route con fallback, registro delle richieste. Modelli e chiavi stanno in un Postgres dedicato (`dgx-gateway-db`) gestito dal piano di controllo, quindi avviare o fermare un modello non riavvia il gateway. | Nodo 1 |
 | **Prometheus** (`dgx-prometheus`) | L’unico archivio delle metriche (30 giorni). Trova i target dei motori tramite la service discovery HTTP del piano di controllo; le regole di avviso sono generate dal registro. | Nodo 1 |
 | **Motori** | Un container per ogni modello in esecuzione, da un’immagine per `engine:version` (vLLM, llama.cpp, ComfyUI). Più versioni dello stesso motore possono funzionare insieme. Porte 18000–18999. | Qualsiasi nodo |
-| **Dashboard** (`ui/`) | Single-page app React + Vite, servita dal piano di controllo. Inglese/russo, tema chiaro/scuro. | Browser |
+| **Dashboard** (`ui/`) | Single-page app React + Vite, servita dal piano di controllo. Dieci lingue, tema chiaro/scuro. | Browser |
 | **Servizi opzionali** | SearXNG per la ricerca web nella chat di prova (`127.0.0.1:18888`), un container sandbox Python per i test di codice del benchmark (senza rete). | Nodo 1 |
 
 ## Rete e porte

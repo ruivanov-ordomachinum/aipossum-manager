@@ -46,6 +46,10 @@ button.btn { background: var(--panel2); color: var(--txt); border: 1px solid var
 button.btn.primary { background: var(--primary); border-color: var(--primary-line); color: #fff; }
 button.btn.danger { color: var(--bad); }
 button.btn:disabled { opacity: .5; cursor: default; }
+button.btn.busy { opacity: 1; border-color: var(--warn); color: var(--warn); cursor: progress; white-space: nowrap; }
+.nowrap { white-space: nowrap; } .row.nowrap { flex-wrap: nowrap; }
+.spin { display: inline-block; width: 11px; height: 11px; margin-right: 8px; vertical-align: -1px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .err { color: var(--bad); margin-top: 10px; }
 code, pre { font-family: ui-monospace, "Cascadia Code", monospace; }
@@ -54,7 +58,8 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; 
 .login input { width: 100%; margin-bottom: 10px; }
 .login button { width: 100%; }
 .dot.serving { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-.dot.loading, .dot.queued { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.dot.loading, .dot.queued, .dot.stopping { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: busy 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .spin, .dot { animation: none; } }
 .dot.error { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
 .dot.validated, .dot.stopped, .dot.draft, .dot.idle, .dot.needs_relocation { background: var(--dim); }
 .verdict-fit { color: var(--ok); } .verdict-tight { color: var(--warn); } .verdict-nofit { color: var(--bad); }
@@ -206,3 +211,4 @@ main:has(.bench) { max-width: 1800px; }
 .prefs select { padding: 4px 6px; font-size: 12px; }
 header .logo, header .who > span, header .who .btn { white-space: nowrap; }
 header { flex-wrap: wrap; row-gap: 8px; }
+@media (min-width: 901px) and (max-width: 1440px) { header { gap: 10px; } header nav { gap: 0; } header nav button { padding: 6px 8px; } header .who { gap: 8px; } header .who .role { display: none; } .prefs select { max-width: 84px; } }

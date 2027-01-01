@@ -20,9 +20,9 @@ setenv() {   # $1 — ключ, $2 — значение (пусто — удал
   chmod 600 "$tmp" && mv "$tmp" cp.env
 }
 show() {
-  grep -E '^DGX_CP_TLS_(LISTEN|NAMES)=' cp.env || echo "HTTPS выключен"
+  grep -E '^DGX_CP_TLS_(LISTEN|NAMES)=' cp.env || echo "HTTPS is off"
   if [ -f data/pki/web-ca.pem ]; then
-    echo "  корень (импортировать на ПК):"
+    echo "  root certificate (import it on your PC):"
     openssl x509 -in data/pki/web-ca.pem -noout -subject -enddate -fingerprint -sha256 2>/dev/null | sed 's/^/    /'
   fi
   if [ -f data/pki/web.pem ]; then
@@ -38,12 +38,12 @@ on)
   for _ in $(seq 30); do curl -sk -o /dev/null "https://127.0.0.1:${A##*:}/readyz" && break; sleep 1; done
   curl -sk -o /dev/null -w "https://127.0.0.1:${A##*:}/readyz → %{http_code}\n" "https://127.0.0.1:${A##*:}/readyz" || true
   show
-  echo "OK: дашборд — https://$(hostname -I | awk '{print $1}'):${A##*:}  (сертификат в доверенные на ПК — см. шапку скрипта)"
+  echo "OK: dashboard: https://$(hostname -I | awk '{print $1}'):${A##*:}  (trust the root certificate on your PC, see the top of this script)"
   ;;
 off)
   setenv DGX_CP_TLS_LISTEN ""
   restart_cp
-  echo "OK: HTTPS выключен, дашборд только через туннель на 127.0.0.1:8080"
+  echo "OK: HTTPS is off, the dashboard is only reachable through a tunnel to 127.0.0.1:8080"
   ;;
 status) show ;;
 *) echo "usage: $0 on [addr:port]|off|status"; exit 2 ;;

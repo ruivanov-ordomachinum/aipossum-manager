@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, type User } from "./api";
-import { lang, rememberLang, tr, type Lang } from "./i18n";
+import { LANGS, lang, rememberLang, tr, type Lang } from "./i18n";
 
 export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [username, setUsername] = useState("");
@@ -32,8 +32,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
       <div className="row" style={{ justifyContent: "flex-end", marginTop: 12 }}>
         <select value={lang()} aria-label="Language"
           onChange={(e) => { if (rememberLang(e.target.value as Lang)) window.location.reload(); }}>
-          <option value="ru">Русский</option>
-          <option value="en">English</option>
+          {LANGS.map(([l, name]) => <option key={l} value={l}>{name}</option>)}
         </select>
       </div>
     </form>

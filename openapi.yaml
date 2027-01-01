@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DGX Spark Manager API
-  version: 0.4.3
+  version: 0.4.4
   description: >-
     Control Plane REST (канон контракта; ADR-000 + ADR-001 v0.3).
     Метрики и история — Prometheus (ADR-001 §3), wire-протокол — proto/agent.proto (B10),
@@ -422,6 +422,11 @@ components:
           readOnly: true
           description: "queued/loading: прогресс запуска от агента (скачивание весов, загрузка движка)"
           properties: {pct: {type: integer}, message: {type: string}}
+        stopping:
+          type: object
+          readOnly: true
+          description: "остановка или перезапуск, которые агент ещё не подтвердил (status до этого прежний)"
+          properties: {action: {type: string, enum: [stop, restart, reload]}, since_ms: {type: integer, format: int64}}
         context_length: {type: integer, minimum: 1}
         n_gpu_layers: {type: integer, minimum: 0}
         n_parallel: {type: integer, minimum: 1}
@@ -782,7 +787,7 @@ components:
       description: настройки интерфейса; нет поля — тема системы и язык браузера
       properties:
         theme: {type: [string, "null"], enum: [light, dark, system, null]}
-        lang: {type: [string, "null"], enum: [ru, en, null]}
+        lang: {type: [string, "null"], enum: [en, ru, de, fr, es, it, pt, zh, ja, ko, null]}
     UserCreate:
       type: object
       required: [username, password, role]

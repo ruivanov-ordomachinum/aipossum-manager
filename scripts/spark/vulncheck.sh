@@ -13,22 +13,22 @@ if [ -x "$DIR/.venv/bin/pip" ]; then
   "$DIR/.venv/bin/pip" freeze --all --exclude dgx-cp --exclude-editable | grep -v '^-e ' > /tmp/dgx-vuln-req.txt
   docker run --rm -e PIP_DISABLE_PIP_VERSION_CHECK=1 -v /tmp/dgx-vuln-req.txt:/req.txt:ro python:3.12-slim sh -c \
     'pip install -q --root-user-action=ignore pip-audit==2.10.* && pip-audit --progress-spinner off -r /req.txt' || RC=1
-else echo "нет $DIR/.venv — пропуск"; fi
-echo "== агент"
+else echo "no $DIR/.venv, skipped"; fi
+echo "== agent"
 BIN=$DIR/agent/dist/dgx-agent
 if [ -f "$BIN" ]; then
   docker run --rm -v "$BIN":/bin/dgx-agent:ro golang:1.26.12 sh -c \
     'go run golang.org/x/vuln/cmd/govulncheck@latest -mode=binary /bin/dgx-agent' || RC=1
-else echo "нет $BIN — пропуск"; fi
+else echo "no $BIN, skipped"; fi
 IMG_BAD=""
 if [ $IMAGES = 1 ]; then
-  echo "== образы: контейнеры (в т.ч. остановленные) + окружения из реестра CP (trivy, HIGH/CRITICAL, только отчёт)"
-  echo "   linux-libc-dev (заголовки ядра в образе, не исполняются) пропускается"
-  echo "   pip/_vendor/vendor.txt (закреплённые версии внутри самого pip; pip обновляем до последнего) пропускается"
+  echo "== images: containers (also stopped) + engines known to the manager (trivy, HIGH/CRITICAL, report only)"
+  echo "   skipping linux-libc-dev (kernel headers in the image, never executed)"
+  echo "   skipping pip/_vendor/vendor.txt (versions pinned inside pip itself; pip is kept up to date)"
   mkdir -p "$HOME/.cache/trivy"
-  echo "   vllm 0.1.devN+g… (сборки из git/nightly новее любого релиза; trivy сравнивает 0.1.dev < 0.8.0) пропускается"
-  echo "   Python-пакеты без пути (вендоренный список pip/_vendor/vendor.txt) пропускаются"
-  echo "   usr/local/bin/gosu в postgres (только понижение прав при старте; сеть/HTTP не вызывает) пропускается"
+  echo "   skipping vllm 0.1.devN+g… (git/nightly builds are newer than any release; trivy compares 0.1.dev < 0.8.0)"
+  echo "   skipping Python packages without a path (the list vendored in pip/_vendor/vendor.txt)"
+  echo "   skipping usr/local/bin/gosu in postgres (only drops privileges at start, never uses the network)"
   cat > /tmp/dgx-trivy-ignore.rego <<'REGO'
 package trivy
 
@@ -63,15 +63,15 @@ print("\n".join(r[0] for r in c.execute("SELECT DISTINCT image FROM environment 
     if ! docker image inspect "$img" >/dev/null 2>&1; then
       ref=$(docker ps -a --format '{{.ID}} {{.Image}}' | awk -v i="$img" '$2==i{print $1; exit}')
       ref=${ref:+$(docker inspect -f '{{.Image}}' "$ref" 2>/dev/null)}
-      [ -n "$ref" ] || { echo "-- $img: нет на этом узле — пропуск"; continue; }
+      [ -n "$ref" ] || { echo "-- $img: not on this machine, skipped"; continue; }
     fi
     used=$([ -f "$REG" ] && python3 -c 'import sqlite3,sys
 c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True)
 print(", ".join(r[0] for r in c.execute("SELECT m.name FROM model m JOIN environment e ON e.key=m.env_key WHERE e.image=? ORDER BY m.name",(sys.argv[2],))))' "$REG" "$img" 2>/dev/null || true)
     if printf '%s\n' "$ENV_IMGS" | grep -qxF "$img"; then
-      label="модели: ${used:-нет — окружение можно убрать в «Движках»}"
+      label="models: ${used:-none, this engine can be removed on the Engines page}"
     else  # не окружение движка: инфраструктура (шлюз, БД, метрики, поиск) или сторонний контейнер
-      label="контейнеры: $(docker ps -a --filter "ancestor=$ref" --format '{{.Names}}' | sort | paste -sd, | sed 's/,/, /g')"
+      label="containers: $(docker ps -a --filter "ancestor=$ref" --format '{{.Names}}' | sort | paste -sd, | sed 's/,/, /g')"
     fi
     echo "-- $img   [$label]"
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v "$HOME/.cache/trivy":/root/.cache/trivy \
@@ -80,7 +80,7 @@ print(", ".join(r[0] for r in c.execute("SELECT m.name FROM model m JOIN environ
   done
 fi
 rm -f /tmp/dgx-vuln-req.txt /tmp/dgx-trivy-ignore.rego
-[ $RC = 0 ] && echo "ИТОГ: CP и агент — известных уязвимостей нет" || echo "ИТОГ: CP/агент — есть находки (см. выше), исправлять"
-[ -z "$IMG_BAD" ] || echo "ИТОГ: образы с HIGH/CRITICAL (отчёт):$IMG_BAD"
+[ $RC = 0 ] && echo "RESULT: manager and agent have no known vulnerabilities" || echo "RESULT: manager or agent has findings (see above), fix them"
+[ -z "$IMG_BAD" ] || echo "RESULT: images with HIGH/CRITICAL (report):$IMG_BAD"
 [ -n "$IMG_BAD" ] && [ $RC = 0 ] && RC=2
 exit $RC

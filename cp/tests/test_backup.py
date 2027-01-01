@@ -101,7 +101,7 @@ def test_backup_key_command(app, settings, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DGX_DATA_DIR", str(settings.data_dir))
     old = make_backup(settings.data_dir, gateway_db=False)
     plain, mtime = old.read_bytes(), old.stat().st_mtime
-    assert main(["backup-key", "show"]) == 0 and "не шифруются" in capsys.readouterr().out
+    assert main(["backup-key", "show"]) == 0 and "not encrypted" in capsys.readouterr().out
     assert main(["backup-key", "set", "age1typo"]) == 1 and old.exists()
     capsys.readouterr()
     assert main(["backup-key", "new"]) == 0

@@ -13,7 +13,7 @@ OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchma
 
 ## Features
 
-- **Dashboard (EN/RU, light/dark):** nodes, GPU/CPU/memory/temperature charts, per-model throughput, alerts.
+- **Dashboard (10 languages, light/dark):** nodes, GPU/CPU/memory/temperature charts, per-model throughput, alerts.
 - **Models:** create from local weights or Hugging Face. Start, stop, restart, health checks, a memory-fit check
   before start, automatic relocation when a node is lost, replicas across two nodes, protected models.
 - **Engines:** vLLM and llama.cpp as container images built for GB10 (`docker/`), plus speculative decoding

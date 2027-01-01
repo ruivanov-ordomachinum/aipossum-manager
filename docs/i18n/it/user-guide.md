@@ -4,9 +4,8 @@
 # Guida alla dashboard
 
 La dashboard si apre su `https://<nodo>:8443` (o `https://localhost:8443` tramite un tunnel). Accedi con l’account
-creato dall’installer (`admin`, password in `~/dgx/admin.pw`) e cambia la password. La lingua (inglese o russo) e il
-tema (chiaro, scuro o di sistema) si scelgono nella barra in alto e vengono salvati per ogni utente. L’interfaccia
-esiste in inglese e in russo; i nomi di pagine e pulsanti sono riportati qui come appaiono nell’interfaccia inglese.
+creato dall’installer (`admin`, password in `~/dgx/admin.pw`) e cambia la password. La lingua (dieci a scelta) e il
+tema (chiaro, scuro o di sistema) si scelgono nella barra in alto e vengono salvati per ogni utente. I nomi di pagine e pulsanti sono riportati qui come appaiono nell’interfaccia inglese.
 
 **Ruoli.** I *viewer* vedono tutto tranne i segreti. Gli *operator* in più avviano e fermano i modelli, usano la chat e
 lanciano i benchmark. Gli *admin* in più gestiscono nodi, motori, chiavi del gateway, utenti, rete dei nodi e aggiornamenti.

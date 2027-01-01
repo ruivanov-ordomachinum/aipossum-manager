@@ -4,8 +4,8 @@
 # Guia do painel
 
 O painel abre em `https://<nó>:8443` (ou `https://localhost:8443` por um túnel). Entre com a conta criada pelo
-instalador (`admin`, senha em `~/dgx/admin.pw`) e troque a senha. O idioma (inglês ou russo) e o tema (claro, escuro ou
-o do sistema) são escolhidos na barra superior e salvos por usuário. A interface existe em inglês e em russo; os nomes
+instalador (`admin`, senha em `~/dgx/admin.pw`) e troque a senha. O idioma (há dez) e o tema (claro, escuro ou
+o do sistema) são escolhidos na barra superior e salvos por usuário. Os nomes
 das páginas e dos botões aparecem aqui como na interface em inglês.
 
 **Papéis.** *Viewers* veem tudo, menos segredos. *Operators* também iniciam e param modelos, usam o chat e rodam

@@ -13,7 +13,7 @@ import { Models } from "./Models";
 import { Nodes } from "./Nodes";
 import { UpdateNotice } from "./Updates";
 import { Users } from "./Users";
-import { lang, rememberLang, tr, type Lang } from "./i18n";
+import { LANGS, lang, rememberLang, tr, type Lang } from "./i18n";
 import { applyTheme, onThemeChange, theme, type Theme } from "./theme";
 
 type Page = "cluster" | "models" | "chat" | "requests" | "bench" | "weights" | "engines" | "nodes" | "alerts" | "users";
@@ -82,11 +82,10 @@ export function App() {
               <option value="dark">{tr("☾ тёмная")}</option>
             </select>
             <select value={lang()} onChange={(e) => setLang(e.target.value as Lang)} title={tr("Язык")} aria-label={tr("Язык")}>
-              <option value="ru">Русский</option>
-              <option value="en">English</option>
+              {LANGS.map(([l, name]) => <option key={l} value={l}>{name}</option>)}
             </select>
           </span>
-          <span>{user.display_name || user.username} · {user.role}</span>
+          <span>{user.display_name || user.username}<span className="role"> · {user.role}</span></span>
           <button className="btn" onClick={() => api.logout().finally(onAuthLost)}>{tr("Выйти")}</button>
         </div>
       </header>

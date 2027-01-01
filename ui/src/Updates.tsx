@@ -36,13 +36,27 @@ const PREPARING = ["downloading", "verifying", "unpacking"], RUNNING = ["startin
 const active = (i?: ManagerInstall) => !!i?.phase && [...PREPARING, ...RUNNING].includes(i.phase);
 const errText = (e: unknown) => e instanceof ApiError || e instanceof Error ? e.message : String(e);
 
+/** Шаги install.sh (он говорит по-английски) → язык страницы; полноту проверяет scripts/i18n.py. */
+const installSteps = (): Record<string, string> => ({
+  "node checks": tr("проверки узла"),
+  "service images": tr("образы служб"),
+  "program files": tr("файлы программы"),
+  "manager (from the package, offline)": tr("менеджер (из пакета, без сети)"),
+  "configuration": tr("конфигурация"),
+  "gateway: own database and master key (created here, never shown)": tr("шлюз: своя база и master key"),
+  "administrator": tr("администратор"),
+  "systemd --user services": tr("сервисы менеджера и агента"),
+  "joining the agent": tr("сопряжение агента"),
+  "final check": tr("итоговая проверка"),
+});
+
 function phaseText(i: ManagerInstall): string {
   switch (i.phase) {
     case "downloading": return tr("скачивание пакета");
     case "verifying": return tr("проверка подписи");
     case "unpacking": return tr("распаковка");
     case "rolling_back": return tr("новая версия не заработала — возвращается прежняя");
-    default: return i.step ? tr(i.step.replace(/^файлы в .*/, "файлы программы")) : tr("подготовка");
+    default: return i.step ? installSteps()[i.step] ?? i.step : tr("подготовка");
   }
 }
 
@@ -70,8 +84,8 @@ function Progress({ i, waiting, run }: { i: ManagerInstall; waiting: boolean; ru
   }
   const when = i.finished_at_ms ? ` (${fmtAgo(i.finished_at_ms)})` : "";
   if (i.phase === "done") return <div role="status" style={{ marginTop: 10 }}>✓ {tr("Менеджер обновлён с {0} до {1}", i.from, i.to)}{when}. {tr("Агентов других узлов обновите в таблице выше.")}</div>;
-  if (i.phase === "rolled_back") return <div className="err" style={{ marginTop: 10 }}>{tr("Версия {0} не заработала, работает прежняя {1}", i.to, i.from)}{when}: {tr(i.error ?? "")}</div>;
-  if (i.phase === "failed") return <div className="err" style={{ marginTop: 10 }}>{tr("Обновление не удалось")}{when}: {tr(i.error ?? "")}</div>;
+  if (i.phase === "rolled_back") return <div className="err" style={{ marginTop: 10 }}>{tr("Версия {0} не заработала, работает прежняя {1}", i.to, i.from)}{when}: {i.error}</div>;
+  if (i.phase === "failed") return <div className="err" style={{ marginTop: 10 }}>{tr("Обновление не удалось")}{when}: {i.error}</div>;
   return null;
 }
 
@@ -145,7 +159,7 @@ export function UpdatePanel() {
       <Progress i={i} waiting={waiting} run={run} />
       {u.available && u.latest && <div style={{ marginTop: 8 }}><Notes u={u} />
         {!u.latest.package && <div className="dim small">{tr("Подписанного пакета в этом выпуске пока нет.")}</div>}</div>}
-      {i.reason && <div className="dim small" style={{ marginTop: 8 }}>{tr("Кнопкой не обновить:")} {tr(i.reason)}</div>}
+      {i.reason && <div className="dim small" style={{ marginTop: 8 }}>{tr("Кнопкой не обновить:")} {i.reason}</div>}
       {err && <div className="err">{err}</div>}
       {u.error && <div className="err">{tr("Проверка не удалась:")} {u.error}</div>}
       <div className="dim small" style={{ marginTop: 8 }}>{u.locked

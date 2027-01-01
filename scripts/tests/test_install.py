@@ -272,7 +272,7 @@ class Install(Base):
         m.write_text("".join(f"{r} {i} - {i}{dig}\n" for r, i in (x.split()[:2] for x in full.splitlines())))
         self.addCleanup(m.write_text, full)
         (self.stub / "fail").write_text("pull")                 # сети нет — понятная ошибка, повтор продолжает
-        self.assertIn("не скачался", self.sh(ok=False))
+        self.assertIn("was not downloaded", self.sh(ok=False))
         (self.stub / "fail").unlink()
         self.sh()
         self.wait_gateway()                                     # шлюз есть, образ — по дайджесту, запуск — по имени
@@ -291,8 +291,8 @@ class Install(Base):
     def test_clean_install_is_closed_then_lan_then_uninstall(self):
         out = self.sh()
         self.wait_gateway()
-        self.assertIn("узлы online", out)
-        self.assertIn("Из сети недоступно ничего", out)
+        self.assertIn("nodes online", out)
+        self.assertIn("Nothing is open to the network", out)
         for p in ("8443", "8444", "4000", "15432"):
             self.assertIn(f"127.0.0.1:{p}", out)
         got = self.ours()
@@ -303,7 +303,7 @@ class Install(Base):
         # открыть для сети: те же секреты, шлюз и HTTPS — на всех адресах; HTTP CP и служебные — нет
         before = self.secrets()
         out = self.sh("--lan")
-        self.assertIn("Открыто для сети", out)
+        self.assertIn("Open to the network", out)
         self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "0.0.0.0")
         self.assertEqual({x for x in self.ours() if not x.startswith("127.")} - {"0.0.0.0:4000"}, {"0.0.0.0:8443", "0.0.0.0:8444"})
         self.assertEqual(before, self.secrets())
@@ -316,7 +316,7 @@ class Install(Base):
         self.searxng()
         out = self.sh("--uninstall")
         self.assertEqual(self.containers(), ["dgx-model-b"])
-        self.assertIn("контейнер dgx-searxng остановлен", out)
+        self.assertIn("container dgx-searxng stopped", out)
         self.assertEqual(self.ours(), [])
         self.assertTrue((self.stub / "volumes/dgx-gateway-pg").exists() and (self.dir / "data/registry.sqlite").exists())
         self.assertIn("dgx-gateway-pg", out)
@@ -338,7 +338,7 @@ class Install(Base):
         env.write_text("".join(x for x in env.read_text().splitlines(True) if "GATEWAY_HOST" not in x) + "DGX_LOG_FORMAT=text\n# заметка\nDGX_PROMETHEUS_RETENTION=7d")
         (self.dir / ".aipossum-install").unlink()
         out = self.sh()
-        self.assertIn("перенесено в cp.local.env: DGX_LOG_FORMAT DGX_PROMETHEUS_RETENTION", out)
+        self.assertIn("moved to cp.local.env: DGX_LOG_FORMAT DGX_PROMETHEUS_RETENTION", out)
         self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "0.0.0.0")       # клиенты из LAN не отвалились
         local = self.conf("cp.local.env")
         self.assertEqual(local, {"DGX_LOG_FORMAT": "text", "DGX_PROMETHEUS_RETENTION": "7d"})
@@ -351,7 +351,7 @@ class Install(Base):
         self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "127.0.0.1")
         self.assertEqual(text, (self.dir / "cp.local.env").read_text())
         self.assertNotIn("8444", " ".join(self.ours()))
-        self.assertIn("DGX_COMFY_LISTEN задан", self.sh("--no-lan", ok=False))
+        self.assertIn("DGX_COMFY_LISTEN is set", self.sh("--no-lan", ok=False))
 
     def test_stand_from_sources_becomes_a_package_install(self):
         """~/dgx-stage1 (stage-deploy.sh): нет признака, состояние агента в agent/, HTTPS-имена в cp.env."""
@@ -367,12 +367,12 @@ class Install(Base):
         runs = (self.stub / "docker.log").read_text().count("--name dgx-gateway ")
         if os.geteuid() == 0:                               # файлы от root в контейнере сборки: отказ до остановки CP
             os.chown(self.dir / "ui/dist", 12345, 12345)
-            self.assertIn("файлы другого пользователя (ui/dist)", self.sh(ok=False))
+            self.assertIn("files of another user (ui/dist)", self.sh(ok=False))
             self.assertIn("127.0.0.1:8080", self.ours())
             os.chown(self.dir / "ui/dist", 0, 0)
         out = self.sh()
-        self.assertIn("узлы online", out)
-        self.assertNotIn("сопряжение агента", out)
+        self.assertIn("nodes online", out)
+        self.assertNotIn("joining the agent", out)
         self.assertEqual(json.loads((self.dir / "agent-state/agent.json").read_text())["node_id"], node)
         self.assertEqual(self.conf("cp.local.env"), {"DGX_CP_TLS_NAMES": "my.spark"})
         self.assertIn("state=installed", (self.dir / ".aipossum-install").read_text())
@@ -385,7 +385,7 @@ class Install(Base):
         con.commit()
         con.close()
         out = self.sh()
-        self.assertIn("узлы online", out)
+        self.assertIn("nodes online", out)
         self.assertEqual(self.conf().get("DGX_CP_TLS_LISTEN"), None)
         self.assertNotIn("dgx-prometheus", self.containers())
 
@@ -404,8 +404,8 @@ class Install(Base):
             (self.stub / name).unlink()
         self.assertFalse(fail.exists())
         out = self.sh()
-        self.assertIn("узлы online", out)
-        self.assertIn("продолжаю", out)
+        self.assertIn("nodes online", out)
+        self.assertIn("continuing from there", out)
         self.wait_gateway()
         for f, text in self.secrets().items():
             self.assertTrue(text.strip(), f)
@@ -441,15 +441,15 @@ class Install(Base):
         self.wait_gateway()
         second = ("--dir", str(self.home / "dgx-test"), "--suffix", "-test")
         out = self.sh(*second, ok=False)
-        self.assertIn("порт 8080 занят", out)
-        self.assertIn("контейнер dgx-gateway — от другой установки", out)
+        self.assertIn("port 8080 is in use by something else", out)
+        self.assertIn("container dgx-gateway belongs to another installation", out)
         self.assertFalse((self.home / "dgx-test").exists())
         self.sh(*second, "--cp-port", "8180", "--grpc-port", "18543", "--https", "off", "--gateway-port", "0", "--no-prometheus")
-        self.assertIn("относятся к", self.sh("--uninstall", "--suffix", "-test", ok=False))   # каталог не тот
+        self.assertIn("belong to", self.sh("--uninstall", "--suffix", "-test", ok=False))   # каталог не тот
         self.searxng()
         out = self.sh("--uninstall", *second, "--purge", "--yes")
-        self.assertIn("dgx-gateway — от другой установки, не тронут", out)
-        self.assertIn("dgx-searxng — от другой установки, не тронут", out)
+        self.assertIn("dgx-gateway belongs to another installation, left alone", out)
+        self.assertIn("dgx-searxng belongs to another installation, left alone", out)
         self.assertNotIn("docker rm", out)                  # не подсказывать удаление чужого (2026-12-31, spark-1)
         self.assertEqual(self.containers(), ["dgx-gateway", "dgx-gateway-db", "dgx-prometheus", "dgx-searxng"])
         self.assertEqual(len(self.ours()), 8)
@@ -458,7 +458,7 @@ class Install(Base):
     def test_check_changes_nothing(self):
         d = self.home / "a/b/dgx"
         out = self.sh("--check", "--dir", str(d))
-        self.assertIn("узел готов", out)
+        self.assertIn("this machine is ready", out)
         self.assertFalse((self.home / "a").exists())
 
 

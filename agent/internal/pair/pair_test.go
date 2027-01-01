@@ -56,7 +56,7 @@ func TestCodeIsNotSent(t *testing.T) {
 		t.Fatalf("код ушёл по сети: %s", sent)
 	}
 	// «CERT» — не сертификат, сохранить его нельзя; важно, что ответ CP признан настоящим
-	if err != nil && strings.Contains(err.Error(), "не подтвердил") {
+	if err != nil && strings.Contains(err.Error(), "did not prove") {
 		t.Fatal(err)
 	}
 }
@@ -69,7 +69,7 @@ func TestStrangerInTheMiddleIsRefused(t *testing.T) {
 		"наша же подпись":  func(q map[string]string, r map[string]any) { r["proof"] = q["proof"] },
 	} {
 		_, st, err := join(t, Options{Code: code}, change)
-		if err == nil || !strings.Contains(err.Error(), "не подтвердил") || st.Exists() {
+		if err == nil || !strings.Contains(err.Error(), "did not prove") || st.Exists() {
 			t.Errorf("%s: %v", name, err)
 		}
 		if _, e := st.LoadCA(); e == nil {
@@ -85,7 +85,7 @@ func TestOldManagerIsNamed(t *testing.T) {
 	}))
 	defer s.Close()
 	_, err := Join(context.Background(), Options{CPURL: s.URL, Code: code, Store: state.Store{Dir: t.TempDir()}})
-	if err == nil || !strings.Contains(err.Error(), "обновите менеджер") {
+	if err == nil || !strings.Contains(err.Error(), "update the manager") {
 		t.Fatal(err)
 	}
 }

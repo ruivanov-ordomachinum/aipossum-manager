@@ -17,18 +17,18 @@ setenv() {   # $1 — ключ, $2 — значение (пусто — удал
 }
 case "${1:-status}" in
 on)
-  A=${2:?usage: node-link.sh on <адрес линка, например 10.10.10.1>}
-  ip -o addr | grep -q " ${A}/" || { echo "FAIL: адреса $A нет на интерфейсах (ip -br addr)"; exit 1; }
+  A=${2:?usage: node-link.sh on <link address, for example 10.10.10.1>}
+  ip -o addr | grep -q " ${A}/" || { echo "FAIL: no interface has the address $A (ip -br addr)"; exit 1; }
   setenv DGX_GRPC_LISTEN "127.0.0.1:18443,$A:18443"
   setenv DGX_CP_LISTEN_EXTRA "$A:8080"
   restart_cp
-  echo "OK: CP слушает $A:18443 (gRPC) и $A:8080 (API); второй узел: bash install.sh --join $A --code <код из UI>"
+  echo "OK: the manager listens on $A:18443 (gRPC) and $A:8080 (API); second node: bash install.sh --join $A --code <code from the dashboard>"
   ;;
 off)
   setenv DGX_GRPC_LISTEN "127.0.0.1:18443"
   setenv DGX_CP_LISTEN_EXTRA ""
   restart_cp
-  echo "OK: CP только на 127.0.0.1"
+  echo "OK: the manager listens only on 127.0.0.1"
   ;;
 status)
   grep -E '^DGX_(GRPC_LISTEN|CP_LISTEN_EXTRA)=' cp.env || true

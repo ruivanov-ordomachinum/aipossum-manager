@@ -1,8 +1,8 @@
 # Dashboard guide
 
 The dashboard opens at `https://<node>:8443` (or `https://localhost:8443` through a tunnel). Sign in with the account
-the installer created (`admin`, password in `~/dgx/admin.pw`) and change the password. The language (English or
-Russian) and the theme (light, dark or system) are chosen in the top bar and saved per user.
+the installer created (`admin`, password in `~/dgx/admin.pw`) and change the password. The language (ten of
+them) and the theme (light, dark or system) are chosen in the top bar and saved per user.
 
 **Roles.** *Viewers* see everything except secrets. *Operators* also start and stop models, use the chat and run
 benchmarks. *Admins* also manage nodes, engines, gateway keys, users, the node network and updates.

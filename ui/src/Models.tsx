@@ -12,6 +12,14 @@ const STATUS_RU: Record<string, string> = {
   stopped: tr("остановлена"), error: tr("ошибка"), idle: tr("простаивает"), needs_relocation: tr("нужно переместить"),
 };
 
+type Doing = "start" | "stop" | "restart";
+const DOING: Record<Doing, string> = { start: tr("Запускается…"), stop: tr("Останавливается…"), restart: tr("Перезапускается…") };
+
+/** Кнопка, по которой уже идёт действие: крутится и не нажимается второй раз. */
+function Busy({ what }: { what: Doing }) {
+  return <button className="btn busy" disabled aria-busy="true"><i className="spin" />{DOING[what]}</button>;
+}
+
 const pct = (v?: number) => (v === undefined ? "—" : `${(v * 100).toFixed(0)}%`);
 const num = (v?: number, d = 0) => (v === undefined ? "—" : v.toFixed(d));
 
@@ -107,7 +115,7 @@ function weightsText(m: Model): string {
 function StatusChecklist({ m, fit, engines, gw }: { m: Model; fit: Fit | null; engines?: Engine[]; gw?: GatewayModel[] }) {
   const env = engines?.find((e) => e.env_id === m.engine);
   const w = m.weights;
-  const dl = /^(драфт: )?скачивание/.test(m.progress?.message ?? "");
+  const dl = /^(драфт: )?скачивание/.test(m.progress?.raw ?? m.progress?.message ?? "");
   const sp = m.speculative as { method?: string; num_speculative_tokens?: number; n_max?: number; model?: string; draft?: Draft } | undefined;
   const d = sp?.draft;
   const spN = sp?.num_speculative_tokens ?? sp?.n_max;
@@ -115,7 +123,7 @@ function StatusChecklist({ m, fit, engines, gw }: { m: Model; fit: Fit | null; e
   const spec: [St, string] | null = !sp ? null
     : !d ? ["ok", `${spName}${sp.model ? ` · ${sp.model}` : ""}`]
       : d.source_kind === "local" ? ["ok", tr("{0} · драфт {1}", spName, d.local_path)]
-        : m.progress?.message?.startsWith(tr("драфт: ")) ? ["run", m.progress.message]
+        : (m.progress?.raw ?? m.progress?.message)?.startsWith("драфт: ") ? ["run", m.progress.message]
           : [m.status === "serving" ? "ok" : "todo", tr("{0} · драфт HF {1}@{2}{3} → {4}", spName, d.hf?.repo, d.hf?.revision ?? "main", m.status === "serving" ? "" : tr(" — скачается при запуске"), d.cache_path)];
   type St = "ok" | "run" | "todo" | "bad";
   const weights: [St, string] = w.source_kind === "local" ? ["ok", tr("локально: {0}", w.local_path)]
@@ -514,17 +522,26 @@ export function Models({ user, onAuthLost, onChat }: { user: User; onAuthLost: (
   const [adding, setAdding] = useState(false);
   const [created, setCreated] = useState("");
   const [actionErr, setActionErr] = useState("");
+  // нажатое действие — пока сервер не ответил и не пришёл следующий список; дальше ход виден по самой модели
+  const [pressed, setPressed] = useState<Record<string, { what: Doing; sent: boolean }>>({});
+  useEffect(() => setPressed((p) => (Object.values(p).some((x) => x.sent)
+    ? Object.fromEntries(Object.entries(p).filter(([, x]) => !x.sent)) : p)), [models]);
   const op = atLeast(user, "operator");
 
-  async function act(f: () => Promise<unknown>) {
+  async function act(f: () => Promise<unknown>, m?: Model, what?: Doing) {
     setActionErr("");
+    if (m && what) setPressed((p) => ({ ...p, [m.id]: { what, sent: false } }));
     try {
       await f();
+      if (m && what) setPressed((p) => ({ ...p, [m.id]: { what, sent: true } }));
       refresh();
     } catch (e) {
+      if (m) setPressed(({ [m.id]: _, ...rest }) => rest);
       setActionErr(errText(e));
     }
   }
+  const doing = (m: Model): Doing | undefined =>
+    pressed[m.id]?.what ?? (m.stopping ? (m.stopping.action === "stop" ? "stop" : "restart") : undefined);
 
   return (
     <>
@@ -550,27 +567,32 @@ export function Models({ user, onAuthLost, onChat }: { user: User; onAuthLost: (
                     {open === m.id ? "▾" : "▸"} {m.replica_of && <span className="dim">↳ </span>}{m.display_name || m.name}
                     {m.replica_of && <span className="tag">{tr("реплика")} · {m.name}</span>}{m.aliases?.map((a) => <span key={a} className="tag">{a}</span>)}
                   </td>
-                  <td><span className={`dot ${m.status}`} />{STATUS_RU[m.status] ?? m.status}
+                  <td>{m.stopping
+                    ? <span className="nowrap"><span className="dot stopping" />{m.stopping.action === "stop" ? tr("останавливается") : tr("перезапускается")}
+                      <span className="dim small"> · {Math.max(0, Math.round((Date.now() - m.stopping.since_ms) / 1000))} {tr("с")}</span></span>
+                    : <span className="nowrap"><span className={`dot ${m.status}`} />{STATUS_RU[m.status] ?? m.status}</span>}
                     {m.progress && <div className="prog" title={m.progress.message}><div className="bar"><i style={{ width: `${m.progress.pct}%`, background: "var(--warn)" }} /></div><span className="dim small">{m.progress.message}</span></div>}</td>
-                  <td>{nodeName(m.node_ids?.[0])}</td>
+                  <td className="nowrap">{nodeName(m.node_ids?.[0])}</td>
                   <td className="dim">{m.engine}</td>
                   <td>{m.serving_port ?? "—"}</td>
-                  <td>{fmtBytes(m.budget_bytes)}</td>
+                  <td className="nowrap">{fmtBytes(m.budget_bytes)}</td>
                   <td className="dim">{fmtAgo(m.updated_at_ms)}</td>
                   {op && (
-                    <td className="row">
-                      {ACTIVE.includes(m.status)
-                        ? <button className="btn" onClick={() => act(() => api.stopModel(m.id))}>{tr("Остановить")}</button>
-                        : <button className="btn primary" onClick={() => act(() => api.startModel(m.id))}>{tr("Запустить")}</button>}
-                      {m.status === "serving" && (
+                    <td><div className="row nowrap">
+                      {doing(m) === "stop" || doing(m) === "start" ? <Busy what={doing(m)!} />
+                        : ACTIVE.includes(m.status)
+                          ? <button className="btn" onClick={() => act(() => api.stopModel(m.id), m, "stop")}>{tr("Остановить")}</button>
+                          : <button className="btn primary" onClick={() => act(() => api.startModel(m.id), m, "start")}>{tr("Запустить")}</button>}
+                      {doing(m) === "restart" && <Busy what="restart" />}
+                      {m.status === "serving" && !doing(m) && (
                         <button className="btn" title={tr("stop → start на том же узле и порту; изменения конфигурации применятся")}
                           onClick={() => (!m.protected || window.confirm(tr("{0} защищена: её используют клиенты шлюза. Перезапустить? Клиенты увидят ошибки на время загрузки.", m.name)))
-                            && act(() => api.restartModel(m.id))}>{tr("Перезапустить")}</button>
+                            && act(() => api.restartModel(m.id), m, "restart")}>{tr("Перезапустить")}</button>
                       )}
-                      {!ACTIVE.includes(m.status) && (
+                      {!ACTIVE.includes(m.status) && !doing(m) && (
                         <button className="btn danger" onClick={() => window.confirm(tr("Удалить {0}?", m.name)) && act(() => api.deleteModel(m.id))}>{tr("Удалить")}</button>
                       )}
-                    </td>
+                    </div></td>
                   )}
                 </tr>
                 {open === m.id && <tr><td colSpan={8}><Detail m={m} all={models ?? []} canEdit={op} engines={engines} nodes={nodes} about={about} onChanged={refresh} onAuthLost={onAuthLost} onChat={onChat} /></td></tr>}

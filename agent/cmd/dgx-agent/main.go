@@ -45,15 +45,15 @@ func main() {
 	defer stop()
 
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	dir := fs.String("state-dir", "/etc/dgx/agent", "каталог ключа, leaf и CA (0700)")
+	dir := fs.String("state-dir", "/etc/dgx/agent", "folder with the key, leaf and CA (0700)")
 	switch os.Args[1] {
 	case "join":
-		cp := fs.String("cp", "", "URL CP, http://<cp>:8080 или https://<cp>:8443")
-		code := fs.String("code", "", "pairing_code из UI (TTL 15 мин, одноразовый)")
-		grpcAddr := fs.String("grpc", "", "адрес gRPC CP (по умолчанию <host>:18443)")
-		cacert := fs.String("cacert", "", "сертификат HTTPS CP для первого контакта")
-		fs.Bool("insecure-bootstrap", true, "ничего не меняет: оставлен для прежних команд, CP проверяется по коду")
-		force := fs.Bool("force", false, "перезаписать существующую идентичность узла")
+		cp := fs.String("cp", "", "manager URL, http://<manager>:8080 or https://<manager>:8443")
+		code := fs.String("code", "", "code from the Nodes page (one-time, valid for 15 minutes)")
+		grpcAddr := fs.String("grpc", "", "manager gRPC address (default <host>:18443)")
+		cacert := fs.String("cacert", "", "manager HTTPS certificate for the first contact")
+		fs.Bool("insecure-bootstrap", true, "changes nothing: kept for earlier commands, the code proves the manager")
+		force := fs.Bool("force", false, "overwrite the existing identity of this node")
 		_ = fs.Parse(os.Args[2:])
 		if *cp == "" || *code == "" {
 			fs.Usage()
@@ -61,21 +61,21 @@ func main() {
 		}
 		st := state.Store{Dir: *dir}
 		if st.Exists() && !*force {
-			log.Error("узел уже сопряжён; повторный join — с --force", "state_dir", *dir)
+			log.Error("this node is already joined; to join again use --force", "state_dir", *dir)
 			os.Exit(1)
 		}
 		cfg, err := pair.Join(ctx, pair.Options{CPURL: *cp, GRPCAddr: *grpcAddr, Code: *code, CACertFile: *cacert, Store: st})
 		if err != nil {
-			log.Error("join не удался", "err", err)
+			log.Error("join failed", "err", err)
 			os.Exit(1)
 		}
-		log.Info("узел сопряжён", "node_id", cfg.NodeID, "cp_grpc", cfg.CPGRPC)
+		log.Info("node joined", "node_id", cfg.NodeID, "cp_grpc", cfg.CPGRPC)
 	case "run":
 		_ = fs.Parse(os.Args[2:])
 		st := state.Store{Dir: *dir}
 		cfg, err := st.LoadConfig()
 		if err != nil {
-			log.Error("нет конфигурации узла (выполните dgx-agent join)", "err", err)
+			log.Error("no node configuration (run dgx-agent join)", "err", err)
 			os.Exit(1)
 		}
 		runtime.Scope = os.Getenv("DGX_AGENT_SCOPE")
@@ -100,7 +100,7 @@ func main() {
 		}
 		a.Update = upd
 		if err := a.Run(ctx); err != nil {
-			log.Error("агент остановлен", "err", err)
+			log.Error("agent stopped", "err", err)
 			if errors.Is(err, channel.ErrRejected) {
 				os.Exit(ExitRejected) // юнит: RestartPreventExitStatus — отозванный узел не долбит CP рестартами
 			}
@@ -109,7 +109,7 @@ func main() {
 	case "update-guard": // запускает сам агент при обновлении (internal/selfupdate), не человек
 		_ = fs.Parse(os.Args[2:])
 		if err := selfupdate.Guard(*dir, func(f string, v ...any) { log.Info(fmt.Sprintf(f, v...)) }); err != nil {
-			log.Error("обновление агента", "err", err)
+			log.Error("agent update", "err", err)
 			os.Exit(1)
 		}
 	case "version":

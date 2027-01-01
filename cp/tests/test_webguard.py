@@ -81,6 +81,6 @@ def test_create_admin_if_missing(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DGX_DATA_DIR", str(tmp_path / "d"))
     args = ["create-admin", "--if-missing", "--password-stdin"]
     monkeypatch.setattr("sys.stdin", io.StringIO("first-password-123\n"))
-    assert main(args) == 0 and "создан" in capsys.readouterr().out
+    assert main(args) == 0 and "created" in capsys.readouterr().out
     monkeypatch.setattr("sys.stdin", io.StringIO(""))          # пароль не читается
-    assert main(args) == 0 and "уже есть" in capsys.readouterr().out
+    assert main(args) == 0 and "already exists" in capsys.readouterr().out

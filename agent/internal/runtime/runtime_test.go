@@ -235,7 +235,7 @@ func TestRunArgsComfyUI(t *testing.T) {
 		ExtraArgs: []string{"--preview-method", "auto"},
 		Mounts:    []*pb.Mount{{Source: "/home/rend/comfiUI/ComfyUI/models", Target: "/opt/ComfyUI/models", ReadOnly: true}}}
 	got := strings.Join(RunArgs(spec, false), " ")
-	want := fmt.Sprintf("-v /home/rend/comfiUI/ComfyUI/models:/opt/ComfyUI/models:ro --user %d:%d -e HOME=/tmp "+
+	want := fmt.Sprintf("-v /home/rend/comfiUI/ComfyUI/models:/opt/ComfyUI/models:ro --user %d:%d -e HOME=/tmp --stop-signal SIGINT "+
 		"dgx-kit/comfyui:0.9.2-gb10.1 --listen 127.0.0.1 --port 18005 --temp-directory /tmp --preview-method auto", os.Getuid(), os.Getgid())
 	if !strings.HasSuffix(got, want) || strings.Contains(got, "--entrypoint") || strings.Contains(got, "serve") {
 		t.Fatalf("got\n%s\nwant suffix\n%s", got, want)
