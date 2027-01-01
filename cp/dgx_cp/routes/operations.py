@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request
@@ -50,6 +51,28 @@ def get_op(con: sqlite3.Connection, oid: str) -> dict:
     if not r:
         raise ApiError("not_found", "операция не найдена")
     return op_out(r)
+
+
+KIND_NAME = {"start": "запуск модели", "stop": "остановка модели", "env_install": "установка движка",
+             "env_remove": "удаление движка", "weights_fetch": "загрузка весов", "weights_delete": "удаление весов",
+             "agent_update": "обновление агента"}
+
+
+def open_operation(con: sqlite3.Connection, node_id: str | None = None) -> tuple[str, str] | None:
+    """Незавершённая операция, которую нельзя прерывать обновлением (на узле или на любом) → (kind, текст отказа).
+    Короткие команды (logs, net, weights_scan) не мешают: CP повторит их после переподключения агента."""
+    r = con.execute("SELECT o.kind, o.created_at_ms, n.name AS node, m.name AS model FROM operation o"
+                    " LEFT JOIN node n ON n.id=json_extract(o.payload,'$.node_id')"
+                    " LEFT JOIN model m ON m.id=json_extract(o.payload,'$.model_id')"
+                    " WHERE o.status IN ('queued','running') AND o.kind NOT IN ('logs','net','weights_scan')"
+                    " AND (? IS NULL OR json_extract(o.payload,'$.node_id')=?) ORDER BY o.created_at_ms LIMIT 1",
+                    (node_id, node_id)).fetchone()
+    if not r:
+        return None
+    since = datetime.fromtimestamp(r["created_at_ms"] / 1000, UTC).strftime("%Y-%m-%d %H:%M UTC")
+    what = KIND_NAME.get(r["kind"], r["kind"]) + (f" {r['model']}" if r["model"] else "")
+    return r["kind"], (f"идёт другая операция: {what}" + (f" на {r['node']}" if r["node"] else "")
+                       + f", с {since} — дождитесь её конца")
 
 
 @router.get("")

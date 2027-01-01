@@ -14,12 +14,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	pb "github.com/dgx-kit/agent/proto/dgxv1"
 )
 
 // Run выполняет команду и возвращает stdout (в тестах — фейк).
 type Run func(ctx context.Context, name string, args ...string) (string, error)
+
+// noiseRe — отладочные строки GLib в stderr nmcli: к причине отношения не имеют.
+var noiseRe = regexp.MustCompile(`(?m)^.*-(CRITICAL|WARNING) \*\*:.*\n?`)
 
 func execRun(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -28,7 +32,7 @@ func execRun(ctx context.Context, name string, args ...string) (string, error) {
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return string(out), fmt.Errorf("%s: %s", name, strings.TrimSpace(string(ee.Stderr)))
+			return string(out), fmt.Errorf("%s: %s", name, strings.TrimSpace(noiseRe.ReplaceAllString(string(ee.Stderr), "")))
 		}
 		return string(out), err
 	}
@@ -41,10 +45,11 @@ type Manager struct {
 	TmpDir   string // каталог для временного файла пароля Wi-Fi (0700, состояние агента)
 	CPAddr   string // host:port gRPC CP: его интерфейс без force не меняется
 	LinkName string // имя соединения прямого линка (по умолчанию dgx-link): только чтение
+	Now      func() time.Time
 }
 
 func New(tmpDir, cpAddr string) *Manager {
-	return &Manager{Run: execRun, TmpDir: tmpDir, CPAddr: cpAddr, LinkName: "dgx-link"}
+	return &Manager{Run: execRun, TmpDir: tmpDir, CPAddr: cpAddr, LinkName: "dgx-link", Now: time.Now}
 }
 
 // Iface — интерфейс для UI.
@@ -351,21 +356,31 @@ func rollbackS(s uint32) uint32 {
 	return s
 }
 
+// upWait — сколько ждать подключения, строкой для nmcli --wait. По умолчанию он ждёт 90 с — дольше, чем CP ждёт ответа
+// (60 с), и до самого отката по таймеру: о неверном пароле администратор не узнавал.
+func upWait(rollback uint32) string { return fmt.Sprint(min(40, rollbackS(rollback)-10)) }
+
+// left — сколько секунд осталось до отката по таймеру.
+func (m *Manager) left(deadline time.Time) uint32 {
+	return uint32(max(0, deadline.Sub(m.Now())/time.Second))
+}
+
 // checkpoint создаёт checkpoint NM для интерфейса: без подтверждения через rollback_s NM откатит его сам.
-func (m *Manager) checkpoint(ctx context.Context, dev string, rollback uint32) (string, error) {
+func (m *Manager) checkpoint(ctx context.Context, dev string, rollback uint32) (string, time.Time, error) {
+	deadline := m.Now().Add(time.Duration(rollbackS(rollback)) * time.Second)
 	out, err := m.Run(ctx, "busctl", "call", "--system", "org.freedesktop.NetworkManager",
 		"/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "GetDeviceByIpIface", "s", dev)
 	if err != nil {
-		return "", fmt.Errorf("интерфейс %s в NetworkManager: %w", dev, err)
+		return "", time.Time{}, fmt.Errorf("интерфейс %s в NetworkManager: %w", dev, err)
 	}
 	devPath := lastQuoted(out)
 	out, err = m.Run(ctx, "busctl", "call", "--system", "org.freedesktop.NetworkManager",
 		"/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "CheckpointCreate", "aouu",
 		"1", devPath, fmt.Sprint(rollbackS(rollback)), deleteNewConnections)
 	if err != nil {
-		return "", fmt.Errorf("checkpoint (откат) не создан — прежнее изменение ещё не подтверждено или нет прав: %w", err)
+		return "", time.Time{}, fmt.Errorf("checkpoint (откат) не создан — прежнее изменение ещё не подтверждено или нет прав: %w", err)
 	}
-	return lastQuoted(out), nil
+	return lastQuoted(out), deadline, nil
 }
 
 func lastQuoted(s string) string {
@@ -412,7 +427,7 @@ func (m *Manager) WifiConnect(ctx context.Context, op *pb.NetOp) (map[string]any
 	if err := m.guard(ctx, op, m.connectionOf(ctx, op.Device)); err != nil {
 		return nil, err
 	}
-	cp, err := m.checkpoint(ctx, op.Device, op.RollbackS)
+	cp, deadline, err := m.checkpoint(ctx, op.Device, op.RollbackS)
 	if err != nil {
 		return nil, err
 	}
@@ -435,17 +450,17 @@ func (m *Manager) WifiConnect(ctx context.Context, op *pb.NetOp) (map[string]any
 	if args != nil {
 		out, err := m.Run(ctx, "nmcli", args...)
 		if err != nil {
-			return nil, m.undo(cp, op.RollbackS, "", err)
+			return nil, m.undo(cp, deadline, "", err)
 		}
 		if u := uuidRe.FindStringSubmatch(out); isNew && u != nil {
 			created = u[1]
 		}
 	}
-	up := []string{"connection", "up", "id", name}
+	up := []string{"--wait", upWait(op.RollbackS), "connection", "up", "id", name}
 	if op.Psk != "" {
 		f, err := os.CreateTemp(m.TmpDir, ".wifi-*")
 		if err != nil {
-			return nil, m.undo(cp, op.RollbackS, created, err)
+			return nil, m.undo(cp, deadline, created, err)
 		}
 		defer os.Remove(f.Name())
 		_ = f.Chmod(0o600)
@@ -454,9 +469,13 @@ func (m *Manager) WifiConnect(ctx context.Context, op *pb.NetOp) (map[string]any
 		up = append(up, "passwd-file", f.Name())
 	}
 	if _, err := m.Run(ctx, "nmcli", up...); err != nil {
-		return nil, m.undo(cp, op.RollbackS, created, fmt.Errorf("подключение к %q: %w", op.Ssid, err))
+		// при неверном пароле NM просто пробует снова, пока не выйдет срок
+		if s := err.Error(); strings.Contains(s, "Timeout expired") || strings.Contains(s, "Secrets were required") {
+			err = fmt.Errorf("узел не подключился — проверьте пароль и сигнал сети (%w)", err)
+		}
+		return nil, m.undo(cp, deadline, created, fmt.Errorf("подключение к %q: %w", op.Ssid, err))
 	}
-	return m.after(ctx, op.Device, cp, op.RollbackS)
+	return m.after(ctx, op.Device, cp, deadline)
 }
 
 // IPv4 — DHCP (auto) или статический адрес на соединении интерфейса.
@@ -490,29 +509,31 @@ func (m *Manager) IPv4(ctx context.Context, op *pb.NetOp) (map[string]any, error
 	default:
 		return nil, errors.New("method — auto или manual")
 	}
-	cp, err := m.checkpoint(ctx, op.Device, op.RollbackS)
+	cp, deadline, err := m.checkpoint(ctx, op.Device, op.RollbackS)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := m.Run(ctx, "nmcli", args...); err != nil {
-		return nil, m.undo(cp, op.RollbackS, "", err)
+		return nil, m.undo(cp, deadline, "", err)
 	}
-	if _, err := m.Run(ctx, "nmcli", "connection", "up", "id", con, "ifname", op.Device); err != nil {
-		return nil, m.undo(cp, op.RollbackS, "", fmt.Errorf("применение на %s: %w", op.Device, err))
+	if _, err := m.Run(ctx, "nmcli", "--wait", upWait(op.RollbackS), "connection", "up", "id", con, "ifname", op.Device); err != nil {
+		return nil, m.undo(cp, deadline, "", fmt.Errorf("применение на %s: %w", op.Device, err))
 	}
-	return m.after(ctx, op.Device, cp, op.RollbackS)
+	return m.after(ctx, op.Device, cp, deadline)
 }
 
 // undo откатывает неудавшееся изменение и дополняет ошибку тем, что с сетью на самом деле. created — uuid профиля,
 // созданного этим же вызовом: после отката его быть не должно.
-func (m *Manager) undo(cp string, rollback uint32, created string, cause error) error {
+func (m *Manager) undo(cp string, deadline time.Time, created string, cause error) error {
 	ctx := context.Background() // запрос мог прерваться вместе со связью, а вернуть сеть всё равно нужно
 	state := "изменение откачено"
 	if _, err := m.checkpointCall(ctx, "CheckpointRollback", cp); errors.Is(err, errRollbackFailed) {
 		state = err.Error() + " — проверьте сеть узла"
+	} else if err != nil && strings.Contains(err.Error(), "does not exist") {
+		state = "изменение уже откачено по таймеру"
 	} else if err != nil {
 		state = fmt.Sprintf("откатить сразу не удалось: %v; NetworkManager сам вернёт прежние настройки в течение %d с",
-			err, rollbackS(rollback))
+			err, m.left(deadline))
 	}
 	if created != "" {
 		if out, err := m.Run(ctx, "nmcli", "-t", "-f", "UUID", "connection", "show"); err != nil || strings.Contains(out, created) {
@@ -524,10 +545,10 @@ func (m *Manager) undo(cp string, rollback uint32, created string, cause error) 
 	return fmt.Errorf("%w (%s)", cause, state)
 }
 
-func (m *Manager) after(ctx context.Context, dev, cp string, rollback uint32) (map[string]any, error) {
+func (m *Manager) after(ctx context.Context, dev, cp string, deadline time.Time) (map[string]any, error) {
 	it := Iface{Device: dev, Connection: m.connectionOf(ctx, dev)}
 	m.details(ctx, &it)
-	return map[string]any{"checkpoint": cp, "rollback_s": rollbackS(rollback), "interface": it}, nil
+	return map[string]any{"checkpoint": cp, "rollback_s": m.left(deadline), "interface": it}, nil
 }
 
 // JSON — результат для NetResult.

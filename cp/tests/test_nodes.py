@@ -1,3 +1,5 @@
+import json
+
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
@@ -119,9 +121,48 @@ def test_revoked_node_leftovers_purged(admin, app):
         con.execute("INSERT INTO weights_scan (node_id, scanned_at_ms) VALUES (?,1)", (nid,))
         con.execute("INSERT INTO weights_entry (node_id, path, kind, scanned_at_ms) VALUES (?,?,?,1)",
                     (nid, f"/m/{nid}.gguf", "gguf"))
+        # незавершённая операция: ответа от узла уже не будет (запуск модели висел «running» 7 недель, 2027-01-01)
+        con.execute("INSERT INTO operation (id, kind, status, payload, created_at_ms) VALUES (?,'start','running',?,1)",
+                    (f"op-{nid}", json.dumps({"node_id": nid, "model_id": "gone"})))
+    con.execute("UPDATE environment SET status='installing' WHERE key='vllm:0.29-gb10'")
+    con.execute("INSERT INTO operation (id, kind, status, payload, created_at_ms) VALUES ('op-env','env_install','queued',?,1)",
+                (json.dumps({"node_id": "n-del", "engine": "vllm", "version": "0.29-gb10"}),))
+
+    def op(i):
+        return con.execute("SELECT status FROM operation WHERE id=?", (i,)).fetchone()[0]
     purge_revoked_nodes(con)
+    assert (op("op-n-old"), op("op-n-del")) == ("cancelled", "running")
+    assert con.execute("SELECT status FROM environment WHERE key='vllm:0.29-gb10'").fetchone()[0] == "installing"
     assert not con.execute("SELECT 1 FROM weights_entry WHERE node_id='n-old'").fetchone()
     assert con.execute("SELECT 1 FROM weights_entry WHERE node_id='n-del'").fetchone()
     assert admin.delete("/api/v1/nodes/n-del").status_code == 202
     assert not con.execute("SELECT 1 FROM weights_entry WHERE node_id='n-del'").fetchone()
     assert not con.execute("SELECT 1 FROM weights_scan WHERE node_id='n-del'").fetchone()
+    assert (op("op-n-del"), op("op-env")) == ("cancelled", "cancelled")
+    assert con.execute("SELECT status FROM environment WHERE key='vllm:0.29-gb10'").fetchone()[0] == "error"
+
+
+def test_proof_vector():
+    """Тот же пример — в agent/internal/pair/pair_test.go: CP и агент считают подпись одинаково."""
+    from dgx_cp.routes.nodes import _proof, _sha
+    key = _sha("ABCDEFGHJKLMNPQRSTUVWXYZ")
+    assert _proof(key, "agent", "PUB", "host") == "999e073944ad10e8a51f82a7eca4fbd175c18cc8db82535cdf264edcc923b617"
+    assert _proof(key, "cp", "PUB", "node-1", "CERT", "CA") == "081cefa8778bdfa267885cfa3a3795df93d1c3a629faf1553ed097a213aa1224"
+
+
+def test_pair_by_proof(admin):
+    """Код по сети не идёт: узел и CP доказывают друг другу, что знают его."""
+    from dgx_cp.routes.nodes import _proof, _sha
+    t = admin.post("/api/v1/nodes", json={"name": "spark-p"}).json()
+    admin.post("/api/v1/nodes", json={"name": "spark-other"})
+    key, pub = _sha(t["pairing_code"]), _pub_pem(ec.generate_private_key(ec.SECP256R1()))
+    good = {"public_key_pem": pub, "hostname": "h", "proof": _proof(key, "agent", pub, "h")}
+    other = _pub_pem(ec.generate_private_key(ec.SECP256R1()))
+    for bad in ({**good, "public_key_pem": other}, {**good, "hostname": "x"}, {**good, "proof": "0" * 64}):
+        assert admin.post("/api/v1/pair", json=bad).status_code == 401
+    assert admin.post("/api/v1/pair", json={"public_key_pem": pub}).status_code == 400
+    r = admin.post("/api/v1/pair", json=good)
+    p = r.json()
+    assert r.status_code == 201 and p["node_id"] == t["node_id"]
+    assert p["proof"] == _proof(key, "cp", pub, p["node_id"], p["cert_pem"], p["ca_pem"])
+    assert admin.post("/api/v1/pair", json=good).status_code == 409

@@ -10,6 +10,8 @@ from dgx_cp.pki import web_cert
 
 from .conftest import ADMIN_PW
 
+NETS = [ipaddress.ip_network("192.168.1.0/24"), ipaddress.ip_network("10.10.10.0/30")]
+
 
 def _san(path):
     c = x509.load_pem_x509_certificate(path.read_bytes())
@@ -19,7 +21,7 @@ def _san(path):
 
 def test_web_cert_issue_reuse_reissue(tmp_path):
     names = ["gx10-0a1b", "gx10-0a1b.local", "localhost", "127.0.0.1", "192.168.1.10"]
-    key, cert, new = web_cert(tmp_path, names)
+    key, cert, new = web_cert(tmp_path, names, NETS)
     assert new and (key.stat().st_mode & 0o777) == 0o600
     c, dns, ips = _san(cert)
     assert dns == {"gx10-0a1b", "gx10-0a1b.local", "localhost"}
@@ -75,3 +77,53 @@ def test_cookie_secure_on_https_only(client):
     assert "secure" in sc.lower()
     sc = client.post("http://testserver/api/v1/auth/login", json=body).headers["set-cookie"]  # туннель — http
     assert "secure" not in sc.lower()
+
+
+def _permitted(tmp_path):
+    ca = x509.load_pem_x509_certificate((tmp_path / "web-ca.pem").read_bytes())
+    nc = ca.extensions.get_extension_for_class(x509.NameConstraints).value.permitted_subtrees
+    return {str(v.value) for v in nc}
+
+
+def test_new_root_is_limited_to_this_node(tmp_path, monkeypatch):
+    """Корень действует на имена узла и его сети, а не на все частные адреса и весь .local."""
+    monkeypatch.setattr(pki.socket, "gethostname", lambda: "gx10-0a1b")
+    names = ["gx10-0a1b", "gx10-0a1b.local", "localhost", "127.0.0.1", "192.168.1.10", "10.10.10.1", "my.spark", "172.20.0.9"]
+    web_cert(tmp_path, names, NETS)
+    assert _permitted(tmp_path) == {"gx10-0a1b", "gx10-0a1b.local", "localhost", "my.spark", "127.0.0.0/8", "192.168.1.0/24",
+                                    "10.10.10.0/30", "172.20.0.9/32"}
+    assert pki.not_covered(tmp_path, names) == []
+    assert web_cert(tmp_path, [*names, "192.168.1.77"], NETS)[2] is True        # DHCP в той же сети — корень прежний
+    assert pki.not_covered(tmp_path, [*names, "192.168.50.3", "8.8.8.8"]) == ["192.168.50.3"]   # другая сеть: нужен новый корень
+
+
+def test_host_networks(monkeypatch):
+    class R:
+        stdout = ("2: enP7s7    inet 192.168.1.10/24 brd 192.168.1.255 scope global enP7s7\n"
+                  "3: docker0    inet 172.17.0.1/16 scope global docker0\n"
+                  "4: wan0    inet 203.0.113.5/24 scope global wan0\n"
+                  "5: enp1s0f0np0    inet 10.10.10.1/30 scope global enp1s0f0np0\n")
+    monkeypatch.setattr(pki.subprocess, "run", lambda *a, **k: R)
+    assert pki.host_networks() == NETS
+
+
+def test_own_certificate(tmp_path, monkeypatch, caplog):
+    """Свой сертификат: HTTPS отдаёт его, а корень дашборда (web-ca.key) не создаётся вовсе."""
+    from types import SimpleNamespace
+
+    from dgx_cp.cli import _tls_server
+    own = tmp_path / "own"
+    key, cert, _ = web_cert(own, ["localhost"], [])
+    s = SimpleNamespace(data_dir=tmp_path / "data")
+    monkeypatch.setenv("DGX_CP_TLS_CERT", str(cert))
+    monkeypatch.setenv("DGX_CP_TLS_KEY", str(key))
+    srv, sock = _tls_server(None, s, "127.0.0.1:0")
+    sock.close()
+    assert srv.config.ssl_certfile == str(cert) and srv.config.ssl_keyfile == str(key)
+    assert not (s.data_dir / "pki").exists()
+    (own / "web.key").write_text("x")                                           # сломан — HTTPS не включается
+    for k in (str(key), ""):
+        caplog.clear()
+        monkeypatch.setenv("DGX_CP_TLS_KEY", k)
+        assert _tls_server(None, s, "127.0.0.1:0") == (None, None)
+        assert "DGX_CP_TLS_" in caplog.text and not (s.data_dir / "pki").exists()

@@ -120,6 +120,14 @@ class SparkScripts(unittest.TestCase):
         self.assertNotRegex(s, r"curl[^\n]*\|\s*(ba)?sh\b")
         self.assertNotIn('HF_TOKEN="$HF_TOKEN"', s, "токен в аргументах docker run виден в ps")
 
+    def test_release_tools_are_pinned(self):
+        """Всё, что исполняется при сборке пакета, задано дайджестом или хешем."""
+        text = (REPO / "scripts/release.sh").read_text()
+        code = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#"))
+        for ref in re.findall(r"\b(?:golang|node|python|postgres|prom/prometheus|searxng/searxng|ghcr\.io/[\w./-]+)[:@][\w.:@-]+", code):
+            self.assertRegex(ref, r"@sha256:[0-9a-f]{64}$")
+        self.assertRegex(code, r'PIP_PIN="pip==[\d.]+ --hash=sha256:[0-9a-f]{64}"')
+
     def test_images_with_docker_socket_are_pinned(self):
         """Сокет Docker = права root на узле: образ, которому его дают, — только по дайджесту."""
         seen = 0

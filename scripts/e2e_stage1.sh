@@ -22,10 +22,10 @@ TICKET=$(curl -fs "${AUTH[@]}" "$API/nodes" -H 'content-type: application/json' 
 NODE=$(echo "$TICKET" | python3 -c 'import json,sys; print(json.load(sys.stdin)["node_id"])')
 CODE=$(echo "$TICKET" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pairing_code"])')
 
-# CP за nginx слушает https; на стенде без nginx — http + --insecure-bootstrap
+# CP за nginx слушает https; на стенде без nginx — http +
 "$WORK/dgx-agent" join --state-dir "$WORK/agent" --cp http://127.0.0.1:18080 --grpc 127.0.0.1:28443 \
-  --code "$CODE" --insecure-bootstrap
-"$WORK/dgx-agent" join --state-dir "$WORK/agent" --cp http://127.0.0.1:18080 --code "$CODE" --insecure-bootstrap \
+  --code "$CODE"
+"$WORK/dgx-agent" join --state-dir "$WORK/agent" --cp http://127.0.0.1:18080 --code "$CODE" \
   && { echo "FAIL: повторный join без --force должен падать"; exit 1; } || true
 "$WORK/dgx-agent" run --state-dir "$WORK/agent" >"$WORK/agent.log" 2>&1 &
 AG_PID=$!

@@ -91,8 +91,8 @@ class SelfUpdate(Base):
         with urllib.request.urlopen(urllib.request.Request(API + "/api/v1" + path, data, h, method=method), timeout=10) as r:
             return json.loads(r.read() or b"null")
 
-    def package(self, edit=None, cp=None, migration=None):
-        """Подписанный пакет версии 99.1.0 из текущего дерева; edit(каталог) портит его до подписи."""
+    def tree(self, edit=None, cp=None, migration=None):
+        """Каталог пакета версии 99.1.0 из текущего дерева; edit(каталог) портит его."""
         root = self.home / ".new" / NAME
         shutil.copytree(self.pkg, root)
         shutil.copytree(REPO / "cp/dgx_cp", root / "cp/dgx_cp", ignore=shutil.ignore_patterns("__pycache__"))
@@ -102,6 +102,11 @@ class SelfUpdate(Base):
             (root / "db/migrations/9999_test.sql").write_text(migration)
         if edit:
             edit(root)
+        return root
+
+    def package(self, **kw):
+        """Подписанный пакет из tree()."""
+        root = self.tree(**kw)
         tar = root.parent / f"{NAME}.tar"
         with tarfile.open(tar, "w") as t:
             t.add(root, NAME)
@@ -188,6 +193,44 @@ class SelfUpdate(Base):
         pid = self.sql("SELECT 1") and self.main_pid()
         self.rolled_back("SHA256SUMS", edit=lambda p: (p / "SHA256SUMS").write_text("0" * 64 + "  VERSION\n"))
         self.assertEqual(pid, self.main_pid())
+
+    def by_hand(self, ok, *args, **kw):
+        """Обновление из консоли: bash install.sh из распакованного пакета."""
+        out = self.sh(*self.args(), *args, ok=ok, script=self.tree(**kw) / "install.sh")
+        self.settled()
+        return out
+
+    def test_by_hand_good(self):
+        out = self.by_hand(True, "--lan", cp="export DGX_NEW=1")
+        self.assertIn("новая версия проверена", out)
+        self.assertEqual((self.dir / "VERSION").read_text(), "99.1.0 abc1234 now\n")
+        self.assertEqual(self.conf()["DGX_GATEWAY_HOST"], "0.0.0.0")      # флаги дошли
+        self.assertIn("Кто слушает:", out)
+
+    def test_by_hand_goes_back(self):
+        out = self.by_hand(False, "--lan", cp='[ "$1" = serve ] && exit 1',
+                           migration="BEGIN;\nCREATE TABLE zz_new (x);\nCOMMIT;\n")
+        self.assertIn("возвращена прежняя версия", out)
+        self.assertIn("CP не поднялся", out)
+        self.assertNotIn("phase=", out)
+        self.assertEqual(self.before, self.look())
+
+    def test_by_hand_ctrl_c(self):
+        def pause(p):
+            f = p / "install.sh"
+            f.write_text(f.read_text().replace('step "конфигурация"\n', 'step "конфигурация"\nsleep 100\n', 1))
+        pkg = self.tree(edit=pause)
+        p = subprocess.Popen(["bash", str(pkg / "install.sh"), *self.args()], env=self.env, stdout=subprocess.PIPE, text=True,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        said = []
+        for line in p.stdout:
+            said.append(line)
+            if "== конфигурация" in line:
+                os.killpg(p.pid, signal.SIGINT)                  # как Ctrl+C: всей группе терминала
+        self.assertNotEqual(p.wait(60), 0)
+        self.assertIn("возвращена прежняя версия", "".join(said))
+        self.settled()
+        self.assertEqual(self.before, self.look())
 
     def main_pid(self):
         if REAL:

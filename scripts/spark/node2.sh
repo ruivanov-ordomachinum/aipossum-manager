@@ -24,7 +24,7 @@ up)
   if [ ! -f "$STATE/agent.json" ]; then
     CODE=$(curl -s -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' -d "{\"name\":\"$SCOPE\"}" \
       http://127.0.0.1:8080/api/v1/nodes | python3 -c 'import json,sys;print(json.load(sys.stdin)["pairing_code"])')
-    agent/dist/dgx-agent join --state-dir "$STATE" --cp http://127.0.0.1:8080 --grpc 127.0.0.1:18443 --insecure-bootstrap --code "$CODE"
+    agent/dist/dgx-agent join --state-dir "$STATE" --cp http://127.0.0.1:8080 --grpc 127.0.0.1:18443 --code "$CODE"
   fi
   mkdir -p "$U"
   cat > "$U/dgx-agent-2.service" <<UNIT

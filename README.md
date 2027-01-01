@@ -1,5 +1,7 @@
 # AIPossum Manager for NVIDIA DGX Spark
 
+**English** · [Русский](docs/i18n/ru/README.md) · [Deutsch](docs/i18n/de/README.md) · [Français](docs/i18n/fr/README.md) · [Español](docs/i18n/es/README.md) · [Italiano](docs/i18n/it/README.md) · [Português](docs/i18n/pt/README.md) · [中文](docs/i18n/zh/README.md) · [日本語](docs/i18n/ja/README.md) · [한국어](docs/i18n/ko/README.md)
+
 A self-hosted control plane for running and serving LLMs on one or two NVIDIA DGX Spark (GB10) machines.
 You get a web dashboard, model lifecycle management, isolated vLLM and llama.cpp engines in containers, and an
 OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchmark suite are included.
@@ -52,7 +54,7 @@ the gateway at `http://localhost:4000/v1`; with `--lan`, replace `localhost` wit
 Engine images are not published. Build them on the node, either from `docker/` or with
 `scripts/spark/vllm-update.py` and `scripts/spark/build-llamacpp.sh`, then add them on the Engines page.
 
-The full guide is in [`docs/install.md`](docs/install.md), in Russian. It covers upgrades, a second node, HTTPS trust on
+The full guide is in [`docs/install.md`](docs/install.md). It covers upgrades, a second node, HTTPS trust on
 Windows and an air-gapped install.
 
 Internal names (`dgx-cp`, `dgx-agent` services, `~/dgx`, `dgx-kit/*` images) predate the AIPossum name and are kept
@@ -70,7 +72,8 @@ for compatibility with existing installs.
 | `scripts/` | Release, install, offline kit, node scripts (`scripts/spark/`) |
 | `openapi.yaml`, `proto/` | REST and gRPC contracts |
 
-Design notes and ADRs (`dgx-spark-manager-spec.md`, `docs/adr/`) are in Russian.
+How the parts fit together: [`docs/architecture.md`](docs/architecture.md). A tour of the pages: [`docs/user-guide.md`](docs/user-guide.md). All documentation: [`docs/`](docs/README.md).
+The original design documents and UI mockups are kept in [`docs/design/`](docs/design/), in Russian.
 
 ## Development
 

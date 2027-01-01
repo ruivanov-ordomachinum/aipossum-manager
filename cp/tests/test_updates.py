@@ -26,6 +26,12 @@ def _release(tag="v99.1.0", assets=(), **kw):
             "body": "one\r\ntwo", "assets": [{"name": n} for n in assets], **kw}
 
 
+def test_github_limit_is_named():
+    def err(code):
+        return updates.http_error(urllib.error.HTTPError("https://x", code, "", {}, None))
+    assert "через час" in err(403) and "через час" in err(429) and err(500) == "GitHub ответил 500"
+
+
 def test_parse_release():
     r = updates.parse_release(_release(assets=[TAR, TAR + ".sha256"]))
     assert (r["version"], r["notes"], r["package"]) == ("99.1.0", "one\ntwo", False)          # подписи ещё нет
@@ -154,3 +160,28 @@ def test_built_in_release_keys_are_valid():
     # отпечаток, который владелец сверил у себя (ssh-keygen -lf): случайная правка ключа не пройдёт
     prints = [base64.b64encode(hashlib.sha256(relsig._key_blob(k)).digest()).decode().rstrip("=") for k in relsig.RELEASE_KEYS]
     assert "4ikh/l/BF9uqwic0t5tfRIeVq2wRIP+e91XVj2MkOnk" in prints
+
+
+@pytest.mark.parametrize("page,rc,says", [
+    ("dgx-spark-manager-0.4.2-abc1234-arm64.tar.sha256", 0, "OK:"),
+    ("", 1, "нет файла суммы"),
+    ("FAIL", 1, "GitHub не отдал"),
+])
+def test_sign_release_by_tag_without_api_limit(tmp_path, page, rc, says):
+    """api.github.com без входа — 60 запросов в час на адрес: кончились — 403, и скрипт винил сборку (2027-01-01)."""
+    key, name = tmp_path / "key", "dgx-spark-manager-0.4.2-abc1234-arm64.tar"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)  # noqa: S603, S607
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/curl").write_text(f"""#!/bin/sh
+case "$*" in
+  *api.github.com*) echo "curl: (22) The requested URL returned error: 403" >&2; exit 22 ;;
+  *expanded_assets/v0.4.2*) [ "{page}" != FAIL ] || exit 22; echo '<a href="/x/{page}">{page}</a>' ;;
+  *"-o {name}.sha256 "*) echo "{'a' * 64}  {name}" > {name}.sha256 ;;
+  *) exit 22 ;;
+esac
+""")
+    (tmp_path / "bin/curl").chmod(0o755)
+    r = subprocess.run(["bash", str(SCRIPT), "v0.4.2"], cwd=tmp_path, capture_output=True, text=True, check=False,  # noqa: S603, S607
+                       env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "RELEASE_KEY": str(key), "HOME": str(tmp_path)})
+    assert r.returncode == rc and says in r.stdout, r.stdout + r.stderr
+    assert (tmp_path / f"{name}.sha256.sig").exists() == (rc == 0)

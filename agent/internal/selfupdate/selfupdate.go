@@ -54,6 +54,7 @@ type marker struct {
 type Updater struct {
 	Dir     string // state-dir
 	Version string
+	Allowed func() error // правила узла (policy.json); nil — без них
 	Fetch   func(ctx context.Context, sha256 string, w io.Writer) error
 	Timeout time.Duration // сколько сторож ждёт связи нового агента с CP
 
@@ -98,7 +99,14 @@ func New(dir, version string) *Updater {
 }
 
 // Can → может ли агент обновить себя и, если нет, почему.
-func (u *Updater) Can() (bool, string) { return u.reason == "", u.reason }
+func (u *Updater) Can() (bool, string) {
+	if u.reason == "" && u.Allowed != nil {
+		if err := u.Allowed(); err != nil {
+			return false, err.Error()
+		}
+	}
+	return u.reason == "", u.reason
+}
 
 func hasTool(n string) bool { _, err := exec.LookPath(n); return err == nil }
 

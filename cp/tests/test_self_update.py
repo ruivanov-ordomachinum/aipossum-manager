@@ -101,6 +101,21 @@ def test_only_package_installs_are_supported(admin):
     assert admin.put(f"{API}/files/{TAR}", content=b"x").status_code == 409
 
 
+def test_retry_right_after_failure(home, su, admin, monkeypatch):
+    """Состояние «не удалось» уже видно, а поток подготовки ещё завершается: повтор принимается."""
+    save = su._save
+
+    def slow(st, **kw):
+        save(st, **kw)
+        if kw.get("phase") == "failed":
+            time.sleep(0.3)
+    monkeypatch.setattr(su, "_save", slow)
+    for _ in range(2):
+        upload(admin, home, FILES[:2])
+        assert admin.post(f"{API}/install", json={"file": TAR}).status_code == 202
+        wait(admin, "failed")
+
+
 def test_from_file(home, su, admin):
     assert admin.get(API).json()["install"] == {"supported": True}
     assert admin.post(f"{API}/install", json={"file": TAR}).status_code == 404          # ещё не загружен
@@ -198,8 +213,12 @@ def test_gateway_restart_needs_consent(home, su, admin, monkeypatch):
 
 
 def test_busy_and_interrupted(home, su, admin, app):
-    app.state.db.execute("INSERT INTO operation (id, kind, status, payload, created_at_ms) VALUES ('o','start','running','{}',1)")
-    assert "другая операция" in admin.post(f"{API}/install", json={}).json()["error"]["message"]
+    con = app.state.db
+    con.execute("INSERT INTO node (id, name, status) VALUES ('n1', 'spark-2', 'online')")
+    con.execute("INSERT INTO operation (id, kind, status, payload, created_at_ms) VALUES"
+                " ('o','start','running','{\"node_id\": \"n1\", \"model_id\": \"gone\"}',1763142007000)")
+    why = admin.post(f"{API}/install", json={}).json()["error"]["message"]                # видно, чего ждать
+    assert all(x in why for x in ("другая операция", "запуск модели", "spark-2", "2025-11-14 17:40 UTC")), why
     su._save({}, phase="downloading", to="99.1.0")
     assert SelfUpdate(app.state.db, su.data).status()["phase"] == "failed"
     su._save({}, phase="installing", to="99.1.0")                                        # этим занят runner — не трогаем

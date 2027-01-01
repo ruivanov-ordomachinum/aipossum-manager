@@ -5,10 +5,13 @@
 #   bash scripts/spark/restore.sh --check <архив>          — только проверить архив (целостность реестра, состав)
 #   bash scripts/spark/restore.sh --gateway-db <архив>     — восстановить и БД шлюза (dgx-gateway-db) из gateway-db.sql:
 #                                                            ключи/пользователи на момент бэкапа, журнал трат пустой
+# Зашифрованный архив (.tar.gz.age, включается dgx-cp backup-key new) — перед именем архива добавьте --key ФАЙЛ с секретным
+# ключом; без --key скрипт спросит ключ (на экран не выводится). Открывает такой архив и утилита age: age -d -i ФАЙЛ …
 # Текущее состояние (registry.sqlite*, keys, pki, gateway.env) откладывается в data/restore-<время>/, а не удаляется.
 # Модели, шлюз и Prometheus в контейнерах не останавливаются; CP после старта сверит их с восстановленным реестром.
 set -euo pipefail
 D=${DGX_STAGE_DIR:-$HOME/dgx-stage1}
+HERE=$PWD
 cd "$D"
 . scripts/spark/lib.sh
 DATA=data
@@ -29,14 +32,35 @@ PY
   echo "состав: $(cd "$tmp" && find . -maxdepth 2 -mindepth 1 | sed 's|^\./||' | sort | tr '\n' ' ')"
 }
 
-case "${1:-}" in
-"") ls -lh "$DATA"/backups/dgx-backup-*.tar.gz 2>/dev/null || echo "бэкапов нет (CP делает первый при старте)"; exit 0 ;;
---check) check "${2:?архив}"; exit 0 ;;
---gateway-db) GWDB=1; shift ;;
-esac
+# .age → открытая копия во временном каталоге (0700), который убирается при выходе
+WORK=""
+trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
+open_arch() {
+  case "$ARCH" in *.age) ;; *) return 0 ;; esac
+  WORK=$(mktemp -d)
+  .venv/bin/dgx-cp backup-open "$ARCH" "$WORK/b.tar.gz" ${KEYF:+--key "$KEYF"}
+  ARCH=$WORK/b.tar.gz
+}
 
-ARCH=$1
+CHECK=""; GWDB=""; KEYF=""
+case "${1:-}" in
+"") find "$DATA/backups" -name 'dgx-backup-*.tar.gz' -o -name 'dgx-backup-*.tar.gz.age' 2>/dev/null | sort | xargs -r ls -lh | grep . || echo "бэкапов нет (CP делает первый при старте)"; exit 0 ;;
+esac
+while :; do
+  case "${1:-}" in
+    --check) CHECK=1 ;;
+    --gateway-db) GWDB=1 ;;
+    --key) KEYF=${2:?файл с секретным ключом}; shift
+           case "$KEYF" in /*) ;; *) [ -f "$KEYF" ] || KEYF=$HERE/$KEYF ;; esac ;;
+    *) break ;;
+  esac
+  shift
+done
+
+ARCH=${1:?архив}; NAME=$(basename "$ARCH")
 [ -f "$ARCH" ] || { echo "FAIL: нет $ARCH"; exit 1; }
+open_arch
+[ -z "$CHECK" ] || { check "$ARCH"; exit 0; }
 T0=$(date +%s)
 echo "== 1/4 проверка архива"
 check "$ARCH"
@@ -68,4 +92,4 @@ fi
 echo "== 4/4 старт CP и агента"
 restart_cp
 restart_agent
-echo "OK: восстановлено за $(( $(date +%s) - T0 )) с из $(basename "$ARCH"); прежнее состояние — $SAVE"
+echo "OK: восстановлено за $(( $(date +%s) - T0 )) с из $NAME; прежнее состояние — $SAVE"

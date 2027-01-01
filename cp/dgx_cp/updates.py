@@ -46,6 +46,12 @@ def fetch_latest(timeout: float = 10) -> dict:
         return parse_release(json.loads(r.read(2 << 20)))
 
 
+def http_error(e: urllib.error.HTTPError) -> str:
+    if e.code in (403, 429):      # без входа — 60 запросов в час на внешний адрес, общий для всей сети
+        return f"GitHub ответил {e.code}: похоже, исчерпан лимит запросов с вашего адреса — повторите через час"
+    return f"GitHub ответил {e.code}"
+
+
 def parse_release(d: dict) -> dict:
     v = parse_version(str(d.get("tag_name", "")))
     url = str(d.get("html_url", ""))
@@ -93,7 +99,7 @@ class UpdateChecker(threading.Thread):
         try:
             st["latest"] = self.fetch()
         except urllib.error.HTTPError as e:
-            st["error"] = f"GitHub ответил {e.code}"
+            st["error"] = http_error(e)
         except (OSError, ValueError) as e:
             st["error"] = str(getattr(e, "reason", None) or e)[:200]
         self._save("update_state", json.dumps(st, ensure_ascii=False))

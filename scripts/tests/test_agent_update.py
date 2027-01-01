@@ -96,7 +96,7 @@ class AgentUpdate(unittest.TestCase):
         cls.node = t["node_id"]
         shutil.copy2(w / cls.v1, cls.exe)
         subprocess.run([str(cls.exe), "join", "--state-dir", str(cls.state), "--cp", f"http://127.0.0.1:{cls.http}",
-                        "--grpc", f"127.0.0.1:{cls.grpc}", "--code", t["pairing_code"], "--insecure-bootstrap"], check=True,
+                        "--grpc", f"127.0.0.1:{cls.grpc}", "--code", t["pairing_code"]], check=True,
                        stderr=subprocess.DEVNULL)
         cls.service()
 

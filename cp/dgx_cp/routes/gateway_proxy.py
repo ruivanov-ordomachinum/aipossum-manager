@@ -1,7 +1,7 @@
 """/gateway/v1/* — единый base URL клиентов (RT-27): прозрачный прокси в LiteLLM на localhost.
 
-На стенде без nginx (DGX OS, scripts/install.sh) CP сам отдаёт /gateway/v1 рядом с UI и /api/v1; в compose это
-делает nginx (deploy/compose/nginx/dgx.conf). Аутентификация — ключ шлюза клиента (Authorization уходит в LiteLLM
+CP сам отдаёт /gateway/v1 рядом с UI и /api/v1 (HTTP :8080 и HTTPS :8443, scripts/install.sh).
+Аутентификация — ключ шлюза клиента (Authorization уходит в LiteLLM
 как есть, CP его не проверяет и не логирует; запрос совсем без ключа отклоняется до чтения тела); ответ,
 включая SSE-стрим, передаётся по кускам. Путь CP API (/api/v1) и путь
 клиентов (/gateway/v1) разделены. trace_id CP уходит в LiteLLM как x-litellm-call-id, если клиент

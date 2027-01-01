@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DGX Spark Manager API
-  version: 0.4.2
+  version: 0.4.3
   description: >-
     Control Plane REST (канон контракта; ADR-000 + ADR-001 v0.3).
     Метрики и история — Prometheus (ADR-001 §3), wire-протокол — proto/agent.proto (B10),
@@ -136,15 +136,17 @@ components:
         expires_ms: {type: integer, format: int64}
     PairRequest:
       type: object
-      required: [pairing_code, public_key_pem]
+      required: [public_key_pem]
       properties:
-        pairing_code: {type: string}
+        proof: {type: string, pattern: '^[0-9a-f]{64}$', description: "HMAC-SHA256 на sha256(pairing_code) от \"dgx-pair-v1\\0agent\\0public_key_pem\\0hostname\": код по сети не идёт"}
+        pairing_code: {type: string, description: сам код — только для агентов до 0.4.3}
         public_key_pem: {type: string}
         hostname: {type: string}
     PairResponse:
       type: object
-      required: [node_id, cert_pem, ca_pem, expires_ms]
+      required: [node_id, cert_pem, ca_pem, expires_ms, proof]
       properties:
+        proof: {type: string, description: "HMAC того же кода от \"dgx-pair-v1\\0cp\\0public_key_pem\\0node_id\\0cert_pem\\0ca_pem\": агент проверяет, что ответил именно CP"}
         node_id: {type: string}
         cert_pem: {type: string, description: "leaf (SAN spiffe://dgx.local/node/{id}), TTL 3600 с, CA в CP"}
         ca_pem: {type: string}
@@ -375,7 +377,7 @@ components:
             cache_path: {type: string, readOnly: true, description: путь на узле для hf}
     Weights:
       type: object
-      description: "дискриминированный union (ADR-001 §10, docs/manifests.md); required по source_kind — local→local_path, hf→hf.repo, url→url.url"
+      description: "дискриминированный union (ADR-001 §10, docs/design/manifests.md); required по source_kind — local→local_path, hf→hf.repo, url→url.url"
       required: [source_kind]
       properties:
         source_kind: {type: string, enum: [local, hf, url]}
@@ -730,7 +732,7 @@ components:
               description: "confirm — нужно согласие на перезапуск шлюза; rolled_back — возвращена прежняя версия"
             from: {type: string}
             to: {type: string}
-            source: {type: string, enum: [github, file]}
+            source: {type: string, enum: [github, file, console]}
             step: {type: string, description: шаг установщика}
             restart_gateway: {type: boolean, description: получено согласие на перезапуск шлюза}
             progress_pct: {type: integer}

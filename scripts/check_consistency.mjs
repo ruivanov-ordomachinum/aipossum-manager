@@ -1,6 +1,6 @@
 // check_consistency.mjs — гейт этапа 0: консистентность контрактов.
 // Проверки: enums model/node/env/request/source_kind/Error.code (ADR-000 ↔ openapi ↔ DDL),
-// трассировка требований spec↔TESTING (39/39), матрица портов (protocol↔compose↔ADR-001↔seed),
+// трассировка требований spec↔TESTING (39/39), матрица портов (protocol↔install.sh↔ADR-001↔seed),
 // имена полей weights (openapi↔spec), ссылки на разделы ADR-000/ADR-001 во всех документах.
 // Запуск: node scripts/check_consistency.mjs            — основной прогон (exit 0/1)
 //         node scripts/check_consistency.mjs --selftest — 5 инъекций дефектов (должны ловиться)
@@ -8,24 +8,26 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const yaml = require('../tools/node_modules/js-yaml');
+const DD = 'docs/design/';   // проектные документы v0.3
 const R = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 
 export function loadAll() {
   return {
-    adr: R('docs/adr/ADR-000-resheniya-etapa-0.md'),
-    adr1: R('docs/adr/ADR-001-peresmotr-arhitektury-v0.3.md'),
+    adr: R(DD + 'adr/ADR-000-resheniya-etapa-0.md'),
+    adr1: R(DD + 'adr/ADR-001-peresmotr-arhitektury-v0.3.md'),
     protoFile: R('proto/agent.proto'),
+    // ключ — имя относительно docs/design/ (openapi.yaml — в корне)
     docs: Object.fromEntries(['dgx-spark-manager-spec.md', 'dev-plan.md', 'TESTING.md', 'protocol-mtls-grpc.md',
-      'engine-isolation-arm64.md', 'integrations.md', 'observability-metrics.md', 'docs/manifests.md',
-      'docs/adr/ADR-000-resheniya-etapa-0.md', 'docs/adr/ADR-001-peresmotr-arhitektury-v0.3.md', 'openapi.yaml']
-      .map((f) => [f, R(f)])),
+      'engine-isolation-arm64.md', 'integrations.md', 'observability-metrics.md', 'manifests.md',
+      'adr/ADR-000-resheniya-etapa-0.md', 'adr/ADR-001-peresmotr-arhitektury-v0.3.md', 'openapi.yaml']
+      .map((f) => [f, R(f === 'openapi.yaml' ? f : DD + f)])),
     api: yaml.load(R('openapi.yaml')),
     ddl: R('db/migrations/0001_registry_base.sql') + '\n' + R('db/migrations/0002_defaults.sql') + '\n' +
          R('db/migrations/0003_adr001.sql'),
-    spec: R('dgx-spark-manager-spec.md'),
-    testing: R('TESTING.md'),
-    proto: R('protocol-mtls-grpc.md'),
-    compose: R('deploy/compose/docker-compose.yml'),
+    spec: R(DD + 'dgx-spark-manager-spec.md'),
+    testing: R(DD + 'TESTING.md'),
+    proto: R(DD + 'protocol-mtls-grpc.md'),
+    install: R('scripts/install.sh'),
   };
 }
 
@@ -103,14 +105,14 @@ export function checks(D) {
   rec('C7 traceability', eq(sids, tids) && tids.length === 39,
       'spec=' + sids.length + ' testing=' + tids.length + ' diff=' + diff(sids, tids));
 
-  // C8 порты (ADR-001 §9): 18443/8443 в protocol+compose+ADR-001, LiteLLM 4000 в compose+ADR-001;
-  // порт агента 19443 удалён (нет в protocol/proto/compose); serving-диапазон в seed
+  // C8 порты (ADR-001 §9): 18443/8443 в protocol+install.sh+ADR-001, шлюз 4000 в install.sh+ADR-001;
+  // порт агента 19443 удалён (нет в protocol/proto/install.sh); serving-диапазон в seed
   const portsOk = (t) => ['18443', '8443'].every((p) => t.includes(p));
-  const no19443 = ![D.proto, D.protoFile, D.compose].some((t) => t.includes('19443'));
-  rec('C8 ports', portsOk(D.proto) && portsOk(D.compose) && portsOk(D.adr1) && no19443 &&
-      D.compose.includes('4000:4000') && D.adr1.includes('4000') &&
+  const no19443 = ![D.proto, D.protoFile, D.install].some((t) => t.includes('19443'));
+  rec('C8 ports', portsOk(D.proto) && portsOk(D.install) && portsOk(D.adr1) && no19443 &&
+      D.install.includes('4000') && D.adr1.includes('4000') &&
       D.ddl.includes('18000') && D.ddl.includes('18999'),
-      'protocol=' + portsOk(D.proto) + ' compose=' + portsOk(D.compose) + ' adr1=' + portsOk(D.adr1) +
+      'protocol=' + portsOk(D.proto) + ' install=' + portsOk(D.install) + ' adr1=' + portsOk(D.adr1) +
       ' no19443=' + no19443);
 
   // C10 weights (ADR-001 §10): openapi Weights.hf = {repo,file,revision,token_name,mode}; spec §7 и ADR-000
@@ -118,7 +120,7 @@ export function checks(D) {
   const hfProps = Object.keys(D.api?.components?.schemas?.Weights?.properties?.hf?.properties || {});
   const hfMode = D.api?.components?.schemas?.Weights?.properties?.hf?.properties?.mode?.enum || [];
   const legacy = /\b(hf_repo|hf_file|token_id|repo_id)\b/;
-  const leaks = ['dgx-spark-manager-spec.md', 'docs/adr/ADR-000-resheniya-etapa-0.md', 'integrations.md']
+  const leaks = ['dgx-spark-manager-spec.md', 'adr/ADR-000-resheniya-etapa-0.md', 'integrations.md']
     .filter((f) => legacy.test(D.docs[f]));
   rec('C10 weights names', eq(hfProps, ['repo', 'file', 'revision', 'token_name', 'mode']) &&
       eq(hfMode, ['file', 'snapshot']) && leaks.length === 0,
@@ -144,7 +146,7 @@ if (process.argv.includes('--selftest')) {
   const inj = [
     ['model.status enum сломан', (D) => D.api.components.schemas.Model.properties.status.enum.pop()],
     ['строка RT удалена из TESTING', (D) => { D.testing = D.testing.replace(/^\| RT-15 .*\n/m, ''); }],
-    ['порт 18443 потерян в compose', (D) => { D.compose = D.compose.replaceAll('18443', 'XXXXX'); }],
+    ['порт 18443 потерян в install.sh', (D) => { D.install = D.install.replaceAll('18443', 'XXXXX'); }],
     ['legacy-имя weights в spec', (D) => { D.docs['dgx-spark-manager-spec.md'] += '\nhf_repo'; }],
     ['ссылка на несуществующий раздел ADR', (D) => { D.docs['dev-plan.md'] += '\nсм. ADR-001 §42'; }],
   ];

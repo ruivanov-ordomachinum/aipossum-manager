@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	pb "github.com/dgx-kit/agent/proto/dgxv1"
 )
@@ -56,7 +57,7 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 
 func newFake(t *testing.T) (*Manager, *fake) {
 	f := &fake{files: map[string]string{}}
-	return &Manager{Run: f.run, TmpDir: t.TempDir(), CPAddr: "10.10.10.1:18443", LinkName: "dgx-link"}, f
+	return &Manager{Run: f.run, TmpDir: t.TempDir(), CPAddr: "10.10.10.1:18443", LinkName: "dgx-link", Now: time.Now}, f
 }
 
 func TestListMarksLinkAndParses(t *testing.T) {
@@ -207,6 +208,7 @@ func TestRollbackReportedAsItHappened(t *testing.T) {
 	}{
 		{"откат прошёл", dev + "0\n", nil, "изменение откачено"},
 		{"откат не принят", "", errors.New("busctl: Access denied"), "сам вернёт прежние настройки"},
+		{"таймер успел раньше", "", errors.New("busctl: Call failed: The checkpoint /org/…/1 does not exist"), "изменение уже откачено по таймеру"},
 		{"откат не удался на интерфейсе", dev + "3\n", nil, "проверьте сеть узла"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -248,5 +250,80 @@ func TestNewWifiProfileRemovedOnFailure(t *testing.T) {
 	_, _ = m.WifiConnect(context.Background(), &pb.NetOp{Device: "wlP9s9", Ssid: "Home:5G", Psk: "new-pass-123"})
 	if called(f, "connection delete") {
 		t.Fatalf("удалён сохранённый профиль: %v", f.calls)
+	}
+}
+
+// Страница ждёт ответа узла 60 с, а nmcli по умолчанию ждёт подключения 90 с: при неверном пароле администратор видел
+// «агент не ответил» вместо причины (2027-01-01, spark-2). И ждать дольше отката по таймеру бессмысленно.
+func TestConnectionUpIsBounded(t *testing.T) {
+	for _, c := range []struct {
+		rollback uint32
+		wait     string
+	}{{0, "40"}, {90, "40"}, {30, "20"}} {
+		m, f := newFake(t)
+		ctx := context.Background()
+		if _, err := m.WifiConnect(ctx, &pb.NetOp{Device: "wlP9s9", Ssid: "Expo", Psk: "s3cret-pass", RollbackS: c.rollback}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.IPv4(ctx, &pb.NetOp{Device: "enP7s7", Method: "auto", RollbackS: c.rollback}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, call := range f.calls {
+			if strings.Contains(call, "connection up") {
+				n++
+				if !strings.HasPrefix(call, "nmcli --wait "+c.wait+" connection up") {
+					t.Fatalf("без срока: %s", call)
+				}
+			}
+		}
+		if n != 2 {
+			t.Fatalf("подъёмов соединения: %d", n)
+		}
+	}
+}
+
+// Отсчёт до отката идёт с создания checkpoint, а не с ответа: на странице — сколько осталось на самом деле.
+func TestRollbackCountdownIsWhatIsLeft(t *testing.T) {
+	m, f := newFake(t)
+	now := time.Unix(1000, 0)
+	m.Now = func() time.Time { return now }
+	m.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if strings.Contains(strings.Join(args, " "), "connection up") {
+			now = now.Add(25 * time.Second)
+		}
+		return f.run(ctx, name, args...)
+	}
+	r, err := m.IPv4(context.Background(), &pb.NetOp{Device: "enP7s7", Method: "auto", RollbackS: 90})
+	if err != nil || r["rollback_s"] != uint32(65) {
+		t.Fatalf("%v %v", r, err)
+	}
+}
+
+// Ответы настоящего NetworkManager на неверный пароль (spark-2, 2027-01-01): причины в них нет.
+func TestWrongPasswordIsExplained(t *testing.T) {
+	for _, out := range []string{"nmcli: Error: Timeout expired (40 seconds)",
+		"nmcli: Error: Connection activation failed: Secrets were required, but not provided"} {
+		m, _ := failing(t, "", nil)
+		run := m.Run
+		m.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+			r, err := run(ctx, name, args...)
+			if strings.Contains(strings.Join(args, " "), "connection up") {
+				err = errors.New(out)
+			}
+			return r, err
+		}
+		_, err := m.WifiConnect(context.Background(), &pb.NetOp{Device: "wlP9s9", Ssid: "Expo", Psk: "s3cret-pass"})
+		if err == nil || !strings.Contains(err.Error(), "проверьте пароль") || strings.Contains(err.Error(), "s3cret") {
+			t.Fatalf("%v", err)
+		}
+	}
+}
+
+func TestExecErrorWithoutLibraryNoise(t *testing.T) {
+	_, err := execRun(context.Background(), "sh", "-c",
+		"echo '(process:1): nm-CRITICAL **: 13:10:42.1: ((connections.c:2803)): assertion <dropped> failed' >&2; echo 'Error: no luck.' >&2; exit 4")
+	if err == nil || err.Error() != "sh: Error: no luck." {
+		t.Fatalf("%v", err)
 	}
 }

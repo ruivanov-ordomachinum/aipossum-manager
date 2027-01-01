@@ -4,6 +4,9 @@ CP копирует этот файл в data/updates/runner.py и запуск�
 install.sh останавливает CP и меняет его .venv, поэтому здесь только стандартная библиотека. Юнит постоянный (включён,
 пока идёт обновление): после пропавшего питания он стартует снова, видит начатую установку и возвращает прежнюю версию.
 
+Обновление из консоли (bash install.sh на работающей установке) идёт через этот же файл: install.sh пишет state.json с
+console=true и своими флагами и запускает его на месте юнита; вывод установки виден, а неудача возвращает прежнюю версию.
+
 Ход и итог — data/updates/state.json: его читает и старый, и новый CP. Модели и шлюз не останавливаются.
 Договор с install.sh: копию реестра он кладёт в data/backups/pre-upgrade-*.sqlite после остановки CP; нет новой копии —
 значит, до изменений дело не дошло.
@@ -11,6 +14,7 @@ install.sh останавливает CP и меняет его .venv, поэт�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -42,6 +46,7 @@ class Runner:
         self.cp, self.agent, self.unit = f"dgx-cp{s}", f"dgx-agent{s}", f"dgx-update{s}"
         self.units = Path.home() / ".config/systemd/user"
         self.base = f"http://127.0.0.1:{self.st['port']}"
+        self.console = bool(self.st.get("console"))
         self.wait_s = float(os.environ.get("DGX_UPDATE_WAIT_S", "180"))
 
     # ── мелочи ──
@@ -50,7 +55,13 @@ class Runner:
         tmp = self.work / "state.json.tmp"
         tmp.write_text(json.dumps(self.st, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.work / "state.json")
-        print(" ".join(f"{k}={v}" for k, v in kw.items()), flush=True)
+        if not self.console:
+            print(" ".join(f"{k}={v}" for k, v in kw.items()), flush=True)
+
+    def say(self, text: str) -> None:
+        if self.console:
+            with contextlib.suppress(OSError):              # терминал мог закрыться, обновление от этого не зависит
+                print(text, flush=True)
 
     def systemctl(self, *a: str) -> bool:
         return subprocess.run(["systemctl", "--user", *a], capture_output=True, timeout=120, check=False).returncode == 0  # noqa: S603, S607
@@ -136,6 +147,7 @@ class Runner:
         cmd = ["bash", str(Path(self.st["package"]) / "install.sh"), "--dir", str(self.dir)]
         if self.st["suffix"]:
             cmd += ["--suffix", self.st["suffix"]]
+        cmd += self.st.get("args") or []
         said: list[str] = []
         fd = os.open(self.log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as log:
@@ -144,22 +156,31 @@ class Runner:
             killer = threading.Timer(INSTALL_LIMIT_S, lambda: os.killpg(p.pid, signal.SIGKILL))
             killer.daemon = True
             killer.start()
-            for line in p.stdout:  # type: ignore[union-attr]
-                log.write(line)
-                log.flush()
-                line = line.strip()
-                if line.startswith("== "):
-                    self.save(step=line[3:])
-                elif line:
-                    said.append(line)
-            code = p.wait()
-            killer.cancel()
+            try:
+                for line in p.stdout:  # type: ignore[union-attr]
+                    log.write(line)
+                    log.flush()
+                    self.say(line.rstrip("\n"))
+                    line = line.strip()
+                    if line.startswith("== "):
+                        self.save(step=line[3:])
+                    elif line:
+                        said.append(line)
+                code = p.wait()
+            except BaseException:                           # Ctrl+C: install.sh не должен доделывать своё поверх возврата
+                with contextlib.suppress(OSError):
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                raise
+            finally:
+                killer.cancel()
         if code:
             why = [x.removeprefix("✗ ") for x in said if x.startswith(("✗", "FAIL"))] or said[-1:] or [f"код {code}"]
             raise Failed("install.sh: " + "; ".join(why)[:600])
 
     def check(self, ready_before: bool, agent_before: bool) -> None:
         self.save(step="проверка новой версии")
+        self.say("\n== проверка новой версии (до нескольких минут)")
         if not self.until(lambda: self.get("/healthz") is not None, 60):
             raise Failed("новая версия не отвечает")
         if ready_before and not self.until(lambda: self.get("/readyz") is not None):
@@ -183,13 +204,16 @@ class Runner:
             self.rollback(str(e) or repr(e))
             return
         self.finish("done", None)
+        self.say("  ✓ новая версия проверена; прежняя больше не нужна и удалена")
 
     def rollback(self, why: str) -> None:
         if self.st["phase"] == "installing" and self.backups() == self.st["backups_before"] \
                 and self.systemctl("is-active", self.cp) and self.get("/healthz") is not None:
             self.finish("rolled_back", why)                 # install.sh остановился на проверках, CP не трогал
+            self.say("\nНичего не изменено, прежняя версия работает.")
             return
         self.save(phase="rolling_back", step="возврат прежней версии", error=why)
+        self.say(f"\nНовая версия не заработала: {why}\n== возврат прежней версии")
         try:
             self.restore()
             ok = self.until(lambda: self.get("/healthz") is not None, 60)
@@ -197,9 +221,11 @@ class Runner:
             ok, why = False, f"{why}; возврат: {e}"
         if ok:
             self.finish("rolled_back", why)
+            self.say(f"FAIL: возвращена прежняя версия, она работает. Причина: {why}\n      журнал установки: {self.log}")
         else:
             self.finish("failed", f"{why}; прежняя версия возвращена, но не отвечает — journalctl --user -u {self.cp} -n 50."
                         f" Её копия: {self.snap}", keep=True)
+            self.say("FAIL: " + self.st["error"])
 
     def finish(self, phase: str, error: str | None, keep: bool = False) -> None:
         self.save(phase=phase, error=error, step=None, finished_at_ms=int(time.time() * 1000))
@@ -221,6 +247,7 @@ class Runner:
                 if self.st["phase"] != "starting":
                     raise
                 self.finish("failed", f"обновление не началось, ничего не изменено: {e}")
+                self.say("FAIL: " + self.st["error"])
         elif phase in ("installing", "rolling_back"):
             why = self.st.get("error") or "установка прервалась (перезагрузка или сбой)"
             self.st["phase"] = "rolling_back"               # что успел install.sh, неизвестно — возвращаем всё
@@ -229,5 +256,17 @@ class Runner:
             self.finish(phase, self.st.get("error"), keep=phase == "failed")
 
 
+def interrupted(*_) -> None:
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, signal.SIG_IGN)                    # возврат прежней версии прерывать нельзя
+    raise Failed("прервано с клавиатуры")
+
+
 if __name__ == "__main__":
-    Runner(Path(sys.argv[1])).run()
+    r = Runner(Path(sys.argv[1]))
+    if r.console:
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)        # оборвалась ssh-сессия — доводим до конца
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, interrupted)
+    r.run()
+    sys.exit(r.console and r.st["phase"] != "done")

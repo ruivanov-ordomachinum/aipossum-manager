@@ -134,7 +134,7 @@ def contract(a):
 
 # ── NF-3 ─────────────────────────────────────────────────────────────────
 def restore_drill(a):
-    backs = sorted(Path("data/backups").glob("dgx-backup-*.tar.gz"))
+    backs = sorted(Path("data/backups").glob("dgx-backup-*.tar.gz*"))
     if not backs:
         return verdict(False, "бэкапов нет")
     arch = backs[-1]
@@ -144,7 +144,11 @@ def restore_drill(a):
     proc = None
     try:
         t0 = time.time()
-        subprocess.run(["tar", "-xzf", str(arch), "-C", str(tmp)], check=True)  # noqa: S603, S607
+        packed = arch
+        if arch.suffix == ".age":                        # спросит секретный ключ
+            packed = tmp / "b.tar.gz"
+            subprocess.run([".venv/bin/dgx-cp", "backup-open", str(arch), str(packed)], check=True)  # noqa: S603
+        subprocess.run(["tar", "-xzf", str(packed), "-C", str(tmp)], check=True)  # noqa: S603, S607
         data = tmp / "data"
         data.mkdir(mode=0o700)
         for name in ("registry.sqlite", "keys", "pki"):

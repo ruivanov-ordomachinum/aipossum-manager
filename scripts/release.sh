@@ -19,6 +19,11 @@ PROM_IMAGE=${DGX_PROMETHEUS_IMAGE:-prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78
 PG_IMAGE=postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
 SANDBOX_IMAGE=python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 SEARXNG_IMAGE=searxng/searxng@sha256:287af61f1a13e86d02974fcde91a3413a9945788de38b61ffbc491d81a19bcc2
+# инструменты сборки — ровно эти (замечание 16): тег можно переставить, дайджест и хеш нельзя. Обновлять вместе с go.mod и CI
+GO_IMAGE=golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3
+NODE_IMAGE=node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63
+PY_IMAGE=python:3.12@sha256:6a5147c10864953ec4f0bfb231392018cf6eef451f6226a1355f8009864d4a31
+PIP_PIN="pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-images) IMAGES=0 ;;
@@ -37,7 +42,7 @@ NAME=dgx-spark-manager-$VER-$REV-arm64
 OUT=$SRC/dist/$NAME
 PLAT=(--platform linux/arm64)
 # контейнеры сборки пишут в $OUT от root — вернуть файлы пользователю (иначе rm -rf и повторная сборка падают)
-mine() { docker run --rm -v "$1":/o --entrypoint chown python:3.12 -R "$(id -u):$(id -g)" /o; }
+mine() { docker run --rm -v "$1":/o --entrypoint chown "$PY_IMAGE" -R "$(id -u):$(id -g)" /o; }
 trap '[ -d "$OUT" ] && mine "$OUT" 2>/dev/null; true' EXIT
 [ -d "$OUT" ] && { mine "$OUT"; rm -rf "$OUT"; }
 mkdir -p "$OUT"/{agent,ui,wheels,images}
@@ -53,21 +58,21 @@ echo "$VER $REV $(date -u +%FT%TZ)" > "$OUT"/VERSION
 
 echo "== агент (Go, статический)"
 docker run --rm "${PLAT[@]}" -v "$SRC/agent":/src:ro -v "$OUT/agent":/out -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-  -e GOCACHE=/tmp/gocache golang:1.26.12 go build -ldflags "-X main.version=$VER+$REV" -o /out/dgx-agent ./cmd/dgx-agent
+  -e GOCACHE=/tmp/gocache "$GO_IMAGE" go build -ldflags "-X main.version=$VER+$REV" -o /out/dgx-agent ./cmd/dgx-agent
 
 echo "== UI"
-docker run --rm "${PLAT[@]}" -v "$SRC/ui":/src:ro -v "$OUT/ui":/out node:22 sh -c \
+docker run --rm "${PLAT[@]}" -v "$SRC/ui":/src:ro -v "$OUT/ui":/out "$NODE_IMAGE" sh -c \
   'cp -a /src /tmp/ui && cd /tmp/ui && rm -rf node_modules dist && npm ci --no-audit --no-fund && npm run build && cp -a dist /out/'
 
 echo "== колёса Python (CP и зависимости строго по cp/requirements.lock с хэшами, cp312 aarch64 — pip install --no-index на узле)"
-docker run --rm "${PLAT[@]}" -v "$OUT/cp":/src:ro -v "$OUT/wheels":/wheels python:3.12 sh -c \
+docker run --rm "${PLAT[@]}" -v "$OUT/cp":/src:ro -v "$OUT/wheels":/wheels -e PIP_PIN="$PIP_PIN" "$PY_IMAGE" sh -c \
   'cp -a /src /tmp/cp && pip wheel -q --require-hashes --only-binary :all: --wheel-dir /wheels -r /tmp/cp/requirements.lock \
-   && pip wheel -q --no-deps --wheel-dir /wheels /tmp/cp && pip download -q --only-binary :all: -d /wheels pip'
+   && pip wheel -q --no-deps --wheel-dir /wheels /tmp/cp && echo "$PIP_PIN" > /tmp/pip.txt && pip download -q --require-hashes --only-binary :all: -d /wheels -r /tmp/pip.txt'
 
 echo "== проверка: CP из этих колёс стартует (HTTP + HTTPS) и отвечает /readyz"
 # 2026-12-04: свежие зависимости в пределах диапазонов pyproject сломали старт (uvicorn 0.36 без setup_event_loop,
 # opentelemetry-api 1.46 — 500 на каждый запрос), а пакет собрался. Теперь такой пакет не соберётся.
-docker run --rm "${PLAT[@]}" -v "$OUT/wheels":/wheels:ro -v "$OUT/db":/db:ro python:3.12 sh -c '
+docker run --rm "${PLAT[@]}" -v "$OUT/wheels":/wheels:ro -v "$OUT/db":/db:ro "$PY_IMAGE" sh -c '
   set -e
   python -m venv /tmp/v && /tmp/v/bin/pip install -q --no-index --find-links /wheels dgx-cp
   mkdir -p /tmp/d

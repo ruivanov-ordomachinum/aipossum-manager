@@ -29,6 +29,7 @@
 # Свои настройки CP — в $DIR/cp.local.env: обновление его не трогает (cp.env пишется заново).
 set -euo pipefail
 PKG=$(cd "$(dirname "$0")" && pwd)
+ARGS=("$@")
 # в пакете — scripts/ рядом; при запуске из исходников или установленного каталога — сам каталог scripts/
 for f in "$PKG/scripts/envfile.sh" "$PKG/envfile.sh"; do [ -f "$f" ] && . "$f" && break; done
 DIR=$HOME/dgx
@@ -230,12 +231,12 @@ if [ "$MODE" = join ]; then
   install -m 755 "$AGENT_BIN" "$DIR/agent/dist/dgx-agent.new" && mv "$DIR/agent/dist/dgx-agent.new" "$DIR/agent/dist/dgx-agent"
   if [ ! -f "$STATE/agent.json" ]; then
     "$DIR/agent/dist/dgx-agent" join --state-dir "$STATE" --cp "http://$JOIN:$CP_PORT" --grpc "$JOIN:$GRPC_PORT" \
-      --insecure-bootstrap --code "$CODE"
+      --code "$CODE"
   elif [ -n "$CODE" ]; then
     # «Переподключить» в UI: тот же узел, новый код (leaf истёк, пока агент был выключен); прежнее состояние — в копию
     cp -a "$STATE" "$STATE.before-repair-$(date -u +%Y%m%d-%H%M%S)"
     "$DIR/agent/dist/dgx-agent" join --force --state-dir "$STATE" --cp "http://$JOIN:$CP_PORT" --grpc "$JOIN:$GRPC_PORT" \
-      --insecure-bootstrap --code "$CODE"
+      --code "$CODE"
     ok "узел сопряжён заново (тот же узел в CP)"
   else ok "узел уже сопряжён ($STATE) — только обновление агента"; fi
   mkdir -p "$U"
@@ -390,6 +391,29 @@ if [ "$UPGRADE" = 1 ]; then
 fi
 [ "$FAILS" = 0 ] || { echo; echo "FAIL: $FAILS проверок не пройдено — исправьте и повторите"; exit 1; }
 [ "$MODE" = check ] && { echo; echo "OK: узел готов к установке"; exit 0; }
+
+# ── обновление работающей установки: с копией прежней версии и возвратом, если новая не заработает ──
+# Этим занят update_runner.py (тот же, что у кнопки «Обновить»): он запускает этот install.sh ещё раз с DGX_READY_WAIT_S.
+RUNNER=$PKG/cp/dgx_cp/update_runner.py
+if [ "$UPGRADE" = 1 ] && [ "$RESUME" = 0 ] && [ -z "${DGX_READY_WAIT_S+x}" ] && [ -f "$RUNNER" ] && [ -n "$old_cp" ] \
+    && curl -sf --max-time 5 "http://127.0.0.1:$old_cp/healthz" >/dev/null; then
+  systemctl --user is-active -q "dgx-update$SUFFIX" && { echo "FAIL: уже идёт обновление кнопкой — дождитесь его конца"; exit 1; }
+  (umask 077; mkdir -p "$DIR/data/updates")
+  python3 - "$DIR" "$PKG" "$SUFFIX" "$CP_PORT" "$USER" ${ARGS[@]+"${ARGS[@]}"} <<'PY'
+import json, os, sys, time
+d, pkg, suffix, port, user, *args = sys.argv[1:]
+new = open(f"{pkg}/VERSION", encoding="utf-8").read().split()[0]
+old = open(f"{d}/VERSION", encoding="utf-8").read().split()[0] if os.path.exists(f"{d}/VERSION") else None
+st = {"phase": "starting", "from": old, "to": new, "by": user, "source": "console", "started_at_ms": int(time.time() * 1000),
+      "restart_gateway": True, "suffix": suffix, "port": int(port), "package": pkg, "args": args, "console": True}
+tmp = f"{d}/data/updates/state.json.tmp"
+with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+    json.dump(st, f, ensure_ascii=False)
+os.replace(tmp, f"{d}/data/updates/state.json")
+PY
+  cp "$RUNNER" "$DIR/data/updates/runner.py"
+  exec python3 -I "$DIR/data/updates/runner.py" "$DIR"
+fi
 
 step "образы служб"
 # в пакете без образов вместо файла «-», а четвёртым полем — откуда скачать (с дайджестом). Ненужное не качаем:
@@ -614,7 +638,7 @@ if [ ! -f "$STATE/agent.json" ]; then
     | python3 -c 'import json,sys;print(json.load(sys.stdin)["pairing_code"])') \
     || { echo "FAIL: CP не выдал код сопряжения для узла $NODE — journalctl --user -u $CPU -n 30"; exit 1; }
   DGX_AGENT_SCOPE=$SCOPE "$DIR/agent/dist/dgx-agent" join --state-dir "$STATE" --cp "http://127.0.0.1:$CP_PORT" \
-    --grpc "127.0.0.1:$GRPC_PORT" --insecure-bootstrap --code "$CODE"
+    --grpc "127.0.0.1:$GRPC_PORT" --code "$CODE"
   unset CODE
 fi
 systemctl --user enable --now "$AGU" >/dev/null 2>&1
@@ -643,7 +667,7 @@ open=$(listeners | grep -v '^127\.0\.0\.1:\|^localhost:' | cut -d'|' -f1 | grep 
 p=$(listeners | sed -n 's/^\(.*\):\([0-9]*\)|дашборд по HTTPS$/\2/p')
 if [ -n "$open" ]; then
   echo "    Открыто для сети: $open"
-  [ -z "$p" ] || echo "    дашборд: https://$(hostname -I 2>/dev/null | awk '{print $1}'):$p (корень для ПК — $DIR/data/pki/web-ca.pem)"
+  [ -z "$p" ] || echo "    дашборд: https://$(hostname -I 2>/dev/null | awk '{print $1}'):$p $(env_has "$LOCAL" DGX_CP_TLS_CERT || echo "(корень для ПК — $DIR/data/pki/web-ca.pem)")"
 else
   echo "    Из сети недоступно ничего. С ПК — через туннель: ssh -L ${p:-$CP_PORT}:127.0.0.1:${p:-$CP_PORT} $USER@<узел>,"
   echo "    затем $([ -n "$p" ] && echo "https://localhost:$p" || echo "http://localhost:$CP_PORT"). Открыть для локальной сети: bash install.sh --lan"
@@ -651,4 +675,6 @@ fi
 echo
 echo "    свои настройки CP: $DIR/cp.local.env (обновление его не меняет), затем systemctl --user restart $CPU"
 echo "    по желанию — менять сеть узла (Wi-Fi/IPv4) из UI: bash $DIR/scripts/network-admin.sh on (sudo, один раз; без него — только просмотр)"
+[ -n "$(cpcmd backup-key show 2>/dev/null | grep "не шифруются")" ] && \
+  echo "    резервные копии ($DIR/data/backups) содержат ключи и не зашифрованы; включить: DGX_DATA_DIR=$DIR/data $DIR/.venv/bin/dgx-cp backup-key new" || true
 echo "    журналы: journalctl --user -u $CPU -u $AGU; остановить и убрать: bash install.sh --uninstall --dir $DIR${SUFFIX:+ --suffix $SUFFIX}"

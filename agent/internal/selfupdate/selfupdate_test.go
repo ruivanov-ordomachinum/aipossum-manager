@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,5 +99,16 @@ func TestRepeatedCommand(t *testing.T) {
 	}
 	if err := old.Handle(ctx, "op", s, nop); err == nil || !strings.Contains(err.Error(), "нет связи") {
 		t.Fatalf("ошибка %v", err)
+	}
+}
+
+func TestNodeMayForbidUpdate(t *testing.T) {
+	u := &Updater{Dir: t.TempDir(), Version: "1", Allowed: func() error { return errors.New("запрещено на узле") }}
+	if ok, why := u.Can(); ok || why != "запрещено на узле" {
+		t.Fatal(ok, why)
+	}
+	err := u.Handle(context.Background(), "op", &pb.AgentUpdateSpec{Version: "2"}, func(uint32, string) {})
+	if err == nil || !strings.Contains(err.Error(), "запрещено на узле") {
+		t.Fatal(err)
 	}
 }

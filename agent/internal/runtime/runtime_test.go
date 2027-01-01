@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dgx-kit/agent/internal/policy"
 	pb "github.com/dgx-kit/agent/proto/dgxv1"
 )
 
@@ -31,10 +32,10 @@ func ornith() *pb.ModelSpec {
 }
 
 func TestRunArgs(t *testing.T) {
-	got := strings.Join(RunArgs(ornith()), " ")
+	got := strings.Join(RunArgs(ornith(), false), " ")
 	for _, want := range []string{
 		"run -d --name dgx-model-ornith-1-5 --label dgx.managed=1 --label dgx.model_id=m1 --label dgx.budget_bytes=44",
-		"--gpus all --ipc host --network host --restart no",
+		"--gpus all --network host --restart no",
 		"-v /home/rend/models/vllm/ornith-abl-dflash:/home/rend/models/vllm/ornith-abl-dflash:ro",
 		"-v /home/rend/.cache/flashinfer:/root/.cache/flashinfer -e MAX_JOBS=2 -e NVCC_THREADS=1",
 		"--entrypoint vllm dgx-kit/vllm:0.29-gb10 serve /home/rend/models/vllm/ornith-abl-dflash --served-model-name ornith-1-5 --host 127.0.0.1 --port 18000",
@@ -215,7 +216,7 @@ func TestRunArgsLlamaCpp(t *testing.T) {
 		ServingPort: 18001, ContextLength: 32768, NParallel: 4, KvCacheDtype: "q8_0", BudgetBytes: 40,
 		ExtraArgs: []string{"--flash-attn", "on"},
 		Mounts:    []*pb.Mount{{Source: "/home/rend/models/gguf/swift", Target: "/home/rend/models/gguf/swift", ReadOnly: true}}}
-	got := strings.Join(RunArgs(spec), " ")
+	got := strings.Join(RunArgs(spec, false), " ")
 	want := "-v /home/rend/models/gguf/swift:/home/rend/models/gguf/swift:ro dgx-kit/llamacpp:gb10" +
 		" -m /home/rend/models/gguf/swift/model-IQ3.gguf --alias swift --host 127.0.0.1 --port 18001 -ngl 999 --metrics --jinja" +
 		" -c 32768 -np 4 --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on"
@@ -223,7 +224,7 @@ func TestRunArgsLlamaCpp(t *testing.T) {
 		t.Fatalf("got\n%s\nwant suffix\n%s", got, want)
 	}
 	spec.NGpuLayers, spec.ChatTemplate = 20, "/t/chat.jinja"
-	if got = strings.Join(RunArgs(spec), " "); !strings.Contains(got, "-ngl 20") || !strings.Contains(got, "--chat-template-file /t/chat.jinja") {
+	if got = strings.Join(RunArgs(spec, false), " "); !strings.Contains(got, "-ngl 20") || !strings.Contains(got, "--chat-template-file /t/chat.jinja") {
 		t.Fatal(got)
 	}
 }
@@ -233,7 +234,7 @@ func TestRunArgsComfyUI(t *testing.T) {
 		Weights: &pb.WeightsSpec{LocalPath: "/home/rend/comfiUI/ComfyUI/models"}, ServingPort: 18005,
 		ExtraArgs: []string{"--preview-method", "auto"},
 		Mounts:    []*pb.Mount{{Source: "/home/rend/comfiUI/ComfyUI/models", Target: "/opt/ComfyUI/models", ReadOnly: true}}}
-	got := strings.Join(RunArgs(spec), " ")
+	got := strings.Join(RunArgs(spec, false), " ")
 	want := fmt.Sprintf("-v /home/rend/comfiUI/ComfyUI/models:/opt/ComfyUI/models:ro --user %d:%d -e HOME=/tmp "+
 		"dgx-kit/comfyui:0.9.2-gb10.1 --listen 127.0.0.1 --port 18005 --temp-directory /tmp --preview-method auto", os.Getuid(), os.Getgid())
 	if !strings.HasSuffix(got, want) || strings.Contains(got, "--entrypoint") || strings.Contains(got, "serve") {
@@ -285,7 +286,7 @@ func TestScopeSeparatesAgents(t *testing.T) {
 	if got := ids(); got != "m2" {
 		t.Fatalf("scope spark-2: %s", got)
 	}
-	args := strings.Join(RunArgs(ornith()), " ")
+	args := strings.Join(RunArgs(ornith(), false), " ")
 	if !strings.Contains(args, "--name dgx-model-ornith-1-5-spark-2") || !strings.Contains(args, "--label dgx.scope=spark-2") {
 		t.Fatal(args)
 	}
@@ -518,11 +519,11 @@ func TestStartRefusesMissingMountSource(t *testing.T) {
 
 func TestRunArgsMemoryLimit(t *testing.T) {
 	s := ornith()
-	if strings.Contains(strings.Join(RunArgs(s), " "), "--memory") {
+	if strings.Contains(strings.Join(RunArgs(s, false), " "), "--memory") {
 		t.Fatal("без лимита — без --memory")
 	}
 	s.MemoryLimitBytes = 100
-	if got := strings.Join(RunArgs(s), " "); !strings.Contains(got, "--memory 100 --memory-swap 100") {
+	if got := strings.Join(RunArgs(s, false), " "); !strings.Contains(got, "--memory 100 --memory-swap 100") {
 		t.Fatal(got)
 	}
 }
@@ -548,16 +549,16 @@ func TestPerfCores(t *testing.T) {
 	PerfCPUs, PerfThreads = "5-9,15-19", 10
 	spec := &pb.ModelSpec{ModelId: "m2", Name: "q", EnvKey: "llama.cpp:x", Image: "img", ServingPort: 1,
 		Weights: &pb.WeightsSpec{LocalPath: "/w.gguf"}, ExtraArgs: []string{"-fa", "on"}}
-	got := strings.Join(RunArgs(spec), " ")
+	got := strings.Join(RunArgs(spec, false), " ")
 	if !strings.Contains(got, "--cpuset-cpus 5-9,15-19 img") || !strings.HasSuffix(got, "-fa on -t 10") {
 		t.Fatal(got)
 	}
 	spec.ExtraArgs = []string{"-t", "20"}
-	if got = strings.Join(RunArgs(spec), " "); strings.Contains(got, "--cpuset") || strings.HasSuffix(got, "-t 10") {
+	if got = strings.Join(RunArgs(spec, false), " "); strings.Contains(got, "--cpuset") || strings.HasSuffix(got, "-t 10") {
 		t.Fatal("свой -t — агент не вмешивается", got)
 	}
 	spec.EnvKey, spec.ExtraArgs = "vllm:x", nil
-	if strings.Contains(strings.Join(RunArgs(spec), " "), "--cpuset") {
+	if strings.Contains(strings.Join(RunArgs(spec, false), " "), "--cpuset") {
 		t.Fatal("vLLM без cpuset")
 	}
 }
@@ -596,5 +597,93 @@ func TestPrepareRWComfyUI(t *testing.T) {
 	d.MkdirRW = func(string) error { return fmt.Errorf("permission denied") }
 	if err := d.prepareRW(spec); err == nil || !strings.Contains(err.Error(), "sudo chown") {
 		t.Fatal(err)
+	}
+}
+
+func TestContainersRunWithReducedRights(t *testing.T) {
+	got := strings.Join(RunArgs(ornith(), false), " ")
+	for _, want := range []string{"--cap-drop ALL", "--security-opt no-new-privileges", "--shm-size 16g",
+		"--cap-add DAC_OVERRIDE --cap-add FOWNER"} { // движок в контейнере — root, а кэши JIT принадлежат пользователю
+		if !strings.Contains(got, want) {
+			t.Errorf("нет %q в\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "--ipc") || strings.Contains(got, "--privileged") {
+		t.Error(got)
+	}
+	c := ornith()
+	c.EnvKey, c.ExtraArgs = "comfyui:0.50", nil
+	if got = strings.Join(RunArgs(c, false), " "); strings.Contains(got, "--cap-add") || !strings.Contains(got, "--cap-drop ALL") {
+		t.Errorf("ComfyUI работает не от root, права не нужны: %s", got)
+	}
+	if got = strings.Join(RunArgs(ornith(), true), " "); !strings.Contains(got, "--ipc host") || strings.Contains(got, "--cap-drop") {
+		t.Errorf("relaxed_containers: %s", got)
+	}
+}
+
+// Команды CP, который узлу больше нельзя доверять: ни одна не доходит до docker и диска.
+func TestPolicyStopsCommands(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	_ = os.MkdirAll(filepath.Join(home, "models"), 0o755)
+	secret := filepath.Join(home, ".ssh/id")
+	_ = os.MkdirAll(filepath.Dir(secret), 0o755)
+	_ = os.WriteFile(secret, []byte("k"), 0o600)
+	var ran []string
+	d := &Docker{Policy: &policy.Policy{StateDir: filepath.Join(home, "dgx/agent-state"), Home: home},
+		Exec: func(_ context.Context, name string, a ...string) ([]byte, error) {
+			if a[0] != "ps" {
+				ran = append(ran, strings.Join(a, " "))
+			}
+			return nil, nil
+		},
+		Fetch: func(_ context.Context, w *pb.WeightsSpec, _ func(uint32, string)) error {
+			ran = append(ran, "fetch "+w.LocalPath)
+			return nil
+		}}
+	spec := func(change func(*pb.ModelSpec)) *pb.ModelSpec {
+		s := ornith()
+		s.Weights = &pb.WeightsSpec{SourceKind: "hf", LocalPath: home + "/models/a"}
+		s.Mounts = []*pb.Mount{{Source: home + "/models/a", Target: "/m", ReadOnly: true}}
+		s.SpeculativeJson = ""
+		change(s)
+		return s
+	}
+	nop := func(uint32, string) {}
+	ctx := context.Background()
+	for name, f := range map[string]func() error{
+		"монтирование":      func() error { return d.Start(ctx, spec(func(s *pb.ModelSpec) { s.Mounts[0].Source = "/" }), nop) },
+		"цель монтирования": func() error { return d.Start(ctx, spec(func(s *pb.ModelSpec) { s.Mounts[0].Target = "/m:rw,z" }), nop) },
+		"веса": func() error {
+			return d.Start(ctx, spec(func(s *pb.ModelSpec) { s.Weights.LocalPath = home + "/.ssh" }), nop)
+		},
+		"драфт": func() error {
+			return d.Start(ctx, spec(func(s *pb.ModelSpec) { s.DraftWeights = &pb.WeightsSpec{SourceKind: "url", LocalPath: "/etc/x"} }), nop)
+		},
+		"образ": func() error { return d.Start(ctx, spec(func(s *pb.ModelSpec) { s.Image = "--privileged" }), nop) },
+		"имя":   func() error { return d.Start(ctx, spec(func(s *pb.ModelSpec) { s.Name = "x --privileged" }), nop) },
+		"env": func() error {
+			_, err := d.EnvInstall(ctx, &pb.EnvInstallSpec{Image: "--privileged", Source: "pull"}, nop)
+			return err
+		},
+		"загрузка": func() error {
+			_, err := d.Weights(ctx, pb.Command_WEIGHTS_FETCH, &pb.WeightsOp{Fetch: &pb.WeightsSpec{SourceKind: "url", LocalPath: home + "/.ssh/authorized_keys"}}, nop)
+			return err
+		},
+		"удаление": func() error {
+			_, err := d.Weights(ctx, pb.Command_WEIGHTS_DELETE, &pb.WeightsOp{Roots: []string{home}, Path: secret}, nop)
+			return err
+		},
+	} {
+		if err := f(); err == nil || len(ran) > 0 {
+			t.Errorf("%s: err=%v, выполнено: %v", name, err, ran)
+		}
+		ran = nil
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Error("файл удалён")
+	}
+	d.Health = func(context.Context, int32) bool { return true }
+	if err := d.Start(ctx, spec(func(*pb.ModelSpec) {}), nop); err != nil || len(ran) == 0 {
+		t.Errorf("обычная модель не запускается: %v", err)
 	}
 }

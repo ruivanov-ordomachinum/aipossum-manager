@@ -21,9 +21,10 @@ fi
 [ -f "$KEY" ] || { echo "FAIL: нет ключа $KEY (создать: --new-key)"; exit 1; }
 F=$1
 if [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  # имя пакета содержит коммит — берём его из выпуска
-  F=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$1" \
-      | grep -oE "\"dgx-spark-manager-${1#v}-[0-9a-f]+-arm64\.tar\.sha256\"" | head -1 | tr -d '"') || true
+  # имя пакета содержит коммит — берём его со страницы выпуска; не из API: там без входа 60 запросов в час на адрес
+  P=$(curl -fsSL "https://github.com/$REPO/releases/expanded_assets/$1") \
+    || { echo "FAIL: GitHub не отдал список файлов выпуска $1 (ошибка выше; 404 — такого выпуска нет)"; exit 1; }
+  F=$(grep -oE "dgx-spark-manager-${1#v}-[0-9a-f]+-arm64\.tar\.sha256" <<<"$P" | head -1) || true
   [ -n "$F" ] || { echo "FAIL: в выпуске $1 нет файла суммы — сборка на GitHub закончилась?"; exit 1; }
   curl -fsSL -o "$F" "https://github.com/$REPO/releases/download/$1/$F"
 fi

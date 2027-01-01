@@ -26,7 +26,8 @@ from . import __version__, update_runner
 from .db import now_ms
 from .errors import ApiError
 from .relsig import SignatureError, verify, verify_package
-from .updates import fetch_latest, parse_version, repo
+from .routes.operations import open_operation
+from .updates import fetch_latest, http_error, parse_version, repo
 
 log = logging.getLogger("dgx_cp.selfupdate")
 NAME = re.compile(r"dgx-spark-manager-(\d{1,5}\.\d{1,5}\.\d{1,5})-[0-9a-z]{1,40}-arm64\.tar")
@@ -99,9 +100,8 @@ class SelfUpdate:
                 **{k: st[k] for k in PUBLIC if st.get(k) is not None}}
 
     def _busy(self) -> str | None:
-        if self.con.execute("SELECT 1 FROM operation WHERE status IN ('queued','running')"
-                            " AND kind NOT IN ('logs','net','weights_scan') LIMIT 1").fetchone():
-            return "идёт другая операция (запуск модели, загрузка, установка движка) — дождитесь её конца"
+        if op := open_operation(self.con):
+            return op[1]
         if self.con.execute("SELECT 1 FROM bench_run WHERE status='running' LIMIT 1").fetchone():
             return "идёт бенчмарк — дождитесь его конца или остановите"
         return None
@@ -141,6 +141,8 @@ class SelfUpdate:
             if why := self.unsupported() or self._busy():
                 raise ApiError("conflict", why)
             st = self._state()
+            if self._thread and st.get("phase") not in OURS:
+                self._thread.join(timeout=2)                # итог уже записан, поток вот-вот закончится
             if self._thread and self._thread.is_alive() or st.get("phase") in RUNNERS and self._runner_alive(st):
                 raise ApiError("conflict", "обновление уже идёт")
             if st.get("phase") == "confirm" and restart_gateway:
@@ -192,7 +194,7 @@ class SelfUpdate:
             if isinstance(e, SignatureError):
                 why = "подпись пакета не принята: " + why
             elif isinstance(e, urllib.error.HTTPError):
-                why = f"GitHub ответил {e.code}"
+                why = http_error(e)
             self._clean()
             self._save(st, phase="failed", progress_pct=None, error=why[:600], finished_at_ms=now_ms())
 

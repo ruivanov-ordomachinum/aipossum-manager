@@ -1,4 +1,5 @@
-"""dgx-cp: serve | migrate | create-admin | admin-token | verify-package | gateway-plan."""
+"""dgx-cp: serve | migrate | create-admin | admin-token | verify-package | gateway-plan
+| backup-key | backup-open."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import getpass
 import logging
 import os
 import socket
+import ssl
 import sys
 from pathlib import Path
 
@@ -25,6 +27,63 @@ def _read_password(from_stdin: bool) -> str:
     return pw
 
 
+def _backup_open(archive: Path, out: Path, key_file: Path | None) -> int:
+    from .age import AgeError, decrypt
+    text = key_file.read_text(encoding="utf-8") if key_file else getpass.getpass("Секретный ключ AGE-SECRET-KEY-1…: ")
+    # в файле age-keygen рядом с ключом — строки-комментарии
+    key = next((x.strip() for x in text.splitlines() if x.strip() and not x.startswith("#")), "")
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as dst, archive.open("rb") as src:
+            decrypt(src, dst, key)
+    except (AgeError, OSError) as e:
+        out.unlink(missing_ok=True)
+        print(f"FAIL: {archive.name}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _backup_key(s: Settings, action: str, recipient: str) -> int:
+    from .age import AgeError, check_recipient, new_identity
+    from .backup import encrypt_existing
+    from .db import setting, tx
+    if not s.db_path.exists():
+        print(f"нет установки CP в {s.data_dir} (DGX_DATA_DIR)", file=sys.stderr)
+        return 1
+    con = connect(s.db_path)
+    if action == "show":
+        now = setting(con, "backup_recipient", "")
+        print(f"резервные копии шифруются ключом {now}" if now else
+              "резервные копии не шифруются; включить: dgx-cp backup-key new")
+        return 0
+    secret, before = "", setting(con, "backup_recipient", "")
+    try:
+        if action == "new":
+            secret, recipient = new_identity()
+        elif action == "set":
+            recipient = check_recipient(recipient)
+    except AgeError as e:
+        print(e, file=sys.stderr)
+        return 1
+    with tx(con):
+        if action == "off":
+            con.execute("DELETE FROM settings WHERE key='backup_recipient'")
+        else:
+            con.execute("INSERT INTO settings (key, value) VALUES ('backup_recipient', ?)"
+                        " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (recipient,))
+    if action == "off":
+        print("новые резервные копии не шифруются; для прежних (.age) нужен прежний ключ")
+        return 0
+    if secret:
+        print("Секретный ключ — сохраните его сейчас в менеджере паролей. На узле он не хранится, и без него копии не открыть:\n")
+        print(f"  {secret}\n", flush=True)
+    print(f"Открытый ключ: {recipient}\nЗашифровано прежних копий: {encrypt_existing(s.data_dir, recipient)}."
+          " Новые шифруются сразу, менеджер перезапускать не нужно.")
+    if before and before != recipient:
+        print("Копии, зашифрованные раньше, открываются только прежним секретным ключом — не выбрасывайте его.")
+    return 0
+
+
 def _listen(host: str, port) -> socket.socket:
     host = host.strip("[]")
     sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
@@ -37,7 +96,7 @@ def _listen(host: str, port) -> socket.socket:
 def _tls_server(app, s, listen: str, what: str = "HTTPS"):
     import uvicorn
 
-    from .pki import host_names, web_cert
+    from .pki import host_names, not_covered, web_cert
 
     class Sub(uvicorn.Server):
         @contextlib.contextmanager
@@ -45,19 +104,38 @@ def _tls_server(app, s, listen: str, what: str = "HTTPS"):
             yield
 
     log = logging.getLogger("dgx_cp")
+    own = [os.environ.get(x, "").strip() for x in ("DGX_CP_TLS_CERT", "DGX_CP_TLS_KEY")]
+    if any(own):
+        # свой сертификат: корень дашборда не нужен и не создаётся. Не читается — HTTPS не включаем: молча
+        # подставить самоподписанный хуже, а вход через туннель на 127.0.0.1 работает
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(*own, password=lambda: "")
+        except (OSError, ValueError) as e:
+            log.error("%s не включён: сертификат DGX_CP_TLS_CERT=%s с ключом DGX_CP_TLS_KEY=%s не читается: %s", what, *own, e)
+            return None, None
+        return _tls_listen(Sub, app, own[1], own[0], listen, what)
     names = host_names() + [n.strip() for n in os.environ.get("DGX_CP_TLS_NAMES", "").split(",") if n.strip()]
     key, cert, new = web_cert(s.data_dir / "pki", list(dict.fromkeys(names)))
     if new:
-        log.warning("HTTPS: выпущен новый сертификат дашборда %s (SAN: %s); на ПК в доверенных должен быть корень"
-                    " %s — он не меняется при смене адресов", cert, ", ".join(names), cert.parent / "web-ca.pem")
+        log.warning("HTTPS: выпущен новый сертификат дашборда %s (SAN: %s); на ПК в доверенных должен быть корень %s",
+                    cert, ", ".join(names), cert.parent / "web-ca.pem")
+    if far := not_covered(cert.parent, names):
+        log.warning("HTTPS: корень дашборда не действует на %s (узел в другой сети?) — браузер не примет эти"
+                    " адреса. Новый корень: удалите %s/web-ca.* и перезапустите менеджер, затем импортируйте web-ca.pem на ПК",
+                    ", ".join(far), cert.parent)
+    return _tls_listen(Sub, app, key, cert, listen, what)
+
+
+def _tls_listen(server, app, key, cert, listen: str, what: str):
+    import uvicorn
     try:
         sock = _listen(*listen.rsplit(":", 1))
     except OSError as e:
-        log.warning("%s listen %s skipped: %s", what, listen, e)
+        logging.getLogger("dgx_cp").warning("%s listen %s skipped: %s", what, listen, e)
         return None, None
     cfg = uvicorn.Config(app, lifespan="off", proxy_headers=False, ssl_keyfile=str(key), ssl_certfile=str(cert),
                          log_config=None, access_log=False)
-    return Sub(cfg), sock
+    return server(cfg), sock
 
 
 async def _serve_all(server, socks, subs) -> None:
@@ -96,6 +174,13 @@ def main(argv: list[str] | None = None) -> int:
     vp = sub.add_parser("verify-package", help="проверить подпись скачанного пакета (рядом нужны .sha256 и .sha256.sig)")
     vp.add_argument("package", type=Path)
     sub.add_parser("gateway-plan", help="тронет ли этот код работающий шлюз: none | restart | recreate | run | off | blocked")
+    bk = sub.add_parser("backup-key", help="шифрование резервных копий: show | new | set age1… | off")
+    bk.add_argument("action", choices=["show", "new", "set", "off"])
+    bk.add_argument("recipient", nargs="?", default="", help="открытый ключ age1… (для set; свой ключ — age-keygen на ПК)")
+    bo = sub.add_parser("backup-open", help="расшифровать резервную копию (.age)")
+    bo.add_argument("archive", type=Path)
+    bo.add_argument("out", type=Path)
+    bo.add_argument("--key", type=Path, help="файл с секретным ключом; без него ключ спрашивается")
     a = p.parse_args(argv)
     if a.cmd == "verify-package":
         from .relsig import SignatureError, verify_package
@@ -105,7 +190,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL: {e}", file=sys.stderr)
             return 1
         return 0
+    if a.cmd == "backup-open":
+        return _backup_open(a.archive, a.out, a.key)
     s = Settings()
+    if a.cmd == "backup-key":
+        return _backup_key(s, a.action, a.recipient)
 
     if a.cmd == "gateway-plan":                      # код новой версии рядом с работающим CP: реестр — только чтение
         import sqlite3

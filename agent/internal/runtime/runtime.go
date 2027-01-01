@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dgx-kit/agent/internal/policy"
 	"github.com/dgx-kit/agent/internal/weights"
 	pb "github.com/dgx-kit/agent/proto/dgxv1"
 	"golang.org/x/sys/unix"
@@ -79,7 +80,9 @@ type Docker struct {
 	// Pull — docker pull с прогрессом по слоям (nil — просто Exec docker pull, в тестах).
 	Pull      func(ctx context.Context, image string, progress func(uint32, string)) error
 	ImageBase string
-	ImageCA   *x509.CertPool // CA кластера для https-адреса CP (nil — системные)
+	// Policy — правила этого узла поверх проверок CP (nil — без них, в тестах).
+	Policy  *policy.Policy
+	ImageCA *x509.CertPool // CA кластера для https-адреса CP (nil — системные)
 
 	mu      sync.Mutex
 	lastIDs []string
@@ -189,12 +192,58 @@ func ContainerName(spec *pb.ModelSpec) string {
 	return "dgx-model-" + spec.Name
 }
 
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// permitted — согласен ли узел запустить такую модель: образ, веса и всё, что увидит контейнер.
+func (d *Docker) permitted(spec *pb.ModelSpec) error {
+	if d.Policy == nil {
+		return nil
+	}
+	if !nameRe.MatchString(spec.Name) {
+		return fmt.Errorf("узел не принимает имя модели %q", spec.Name)
+	}
+	if err := d.Policy.Image(spec.Image); err != nil {
+		return err
+	}
+	for _, m := range spec.Mounts {
+		if !filepath.IsAbs(m.Target) || strings.ContainsAny(m.Target, ":,\n") {
+			return fmt.Errorf("узел не принимает цель монтирования %q", m.Target)
+		}
+		if err := d.Policy.Path(m.Source); err != nil {
+			return err
+		}
+	}
+	for _, w := range []*pb.WeightsSpec{spec.Weights, spec.DraftWeights} {
+		if w.GetLocalPath() != "" {
+			if err := d.Policy.Path(w.LocalPath); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// rights — права контейнера движка. Он слушает сеть и исполняет код модели, поэтому без привилегий, которые docker
+// раздаёт по умолчанию. Движки vLLM и llama.cpp в контейнере — root, а каталоги кэшей на узле принадлежат пользователю:
+// для записи туда оставлены DAC_OVERRIDE и FOWNER. relaxed — как до 0.4.3 (policy.json узла).
+func rights(engine string, relaxed bool) []string {
+	if relaxed {
+		return []string{"--ipc", "host"}
+	}
+	a := []string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--shm-size", "16g"}
+	if engine != "comfyui" {
+		a = append(a, "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER")
+	}
+	return a
+}
+
 // RunArgs — аргументы docker run для ModelSpec (чистая функция, покрыта тестом).
-func RunArgs(spec *pb.ModelSpec) []string {
+func RunArgs(spec *pb.ModelSpec, relaxed bool) []string {
 	a := []string{"run", "-d", "--name", ContainerName(spec),
 		"--label", LabelManaged + "=1", "--label", LabelModel + "=" + spec.ModelId,
 		"--label", LabelBudget + "=" + strconv.FormatInt(spec.BudgetBytes, 10),
-		"--gpus", "all", "--ipc", "host", "--network", "host", "--restart", "no"}
+		"--gpus", "all", "--network", "host", "--restart", "no"}
+	a = append(a, rights(Engine(spec.EnvKey), relaxed)...)
 	if Scope != "" {
 		a = append(a, "--label", LabelScope+"="+Scope)
 	}
@@ -354,6 +403,9 @@ func (d *Docker) Start(ctx context.Context, spec *pb.ModelSpec, progress func(pc
 		cur = nil
 	}
 	if cur == nil {
+		if err := d.permitted(spec); err != nil {
+			return err
+		}
 		if _, err := d.Exec(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", spec.Image); err != nil {
 			return fmt.Errorf("образ %s не найден на узле — установите окружение %s: %w", spec.Image, spec.EnvKey, err)
 		}
@@ -391,7 +443,7 @@ func (d *Docker) Start(ctx context.Context, spec *pb.ModelSpec, progress func(pc
 		}
 		// чужой контейнер с тем же именем (остаток прошлой версии модели) — заменяем
 		_, _ = d.Exec(ctx, "docker", "rm", "-f", ContainerName(spec))
-		if _, err := d.Exec(ctx, "docker", RunArgs(spec)...); err != nil {
+		if _, err := d.Exec(ctx, "docker", RunArgs(spec, d.Policy != nil && d.Policy.Relaxed())...); err != nil {
 			return err
 		}
 		progress(5, "контейнер запущен, загрузка модели")
@@ -455,7 +507,27 @@ func (d *Docker) Weights(ctx context.Context, op pb.Command_Op, w *pb.WeightsOp,
 	if w == nil {
 		return nil, errors.New("нет параметров операции с весами")
 	}
-	var err error
+	var err, refused error
+	roots, cache, comfy := w.Roots, w.CacheDir, w.ComfyDir
+	if d.Policy != nil {
+		switch op {
+		case pb.Command_WEIGHTS_FETCH:
+			err = d.Policy.Path(w.GetFetch().GetLocalPath())
+		case pb.Command_WEIGHTS_DELETE:
+			err = d.Policy.Path(w.Path)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if roots, refused = d.Policy.Readable(w.Roots); roots == nil && refused != nil {
+			return nil, refused
+		}
+		for _, x := range []*string{&cache, &comfy} {
+			if ok, _ := d.Policy.Readable([]string{*x}); len(ok) == 0 {
+				*x = ""
+			}
+		}
+	}
 	switch op {
 	case pb.Command_WEIGHTS_FETCH:
 		if d.Fetch == nil || w.GetFetch() == nil {
@@ -471,7 +543,7 @@ func (d *Docker) Weights(ctx context.Context, op pb.Command_Op, w *pb.WeightsOp,
 		}
 	}
 	progress(99, "опись весов")
-	return weights.ScanAll(w.Roots, w.CacheDir, w.ComfyDir), err
+	return weights.ScanAll(roots, cache, comfy), errors.Join(err, refused)
 }
 
 // Logs — хвост лога контейнера модели и как он фактически запущен (entrypoint+cmd, монтирования).
@@ -583,6 +655,11 @@ func (d *Docker) StopAll(ctx context.Context) error {
 // EnvInstall: pull (source=pull) или проверка локального образа (source=build), digest, verify.
 func (d *Docker) EnvInstall(ctx context.Context, e *pb.EnvInstallSpec, progress func(uint32, string)) (*pb.EnvironmentInfo, error) {
 	info := &pb.EnvironmentInfo{Key: e.Key, Image: e.Image, Status: pb.EnvironmentInfo_FAILED}
+	if d.Policy != nil {
+		if err := d.Policy.Image(e.Image); err != nil {
+			return info, err
+		}
+	}
 	if e.Source != "build" {
 		progress(5, "docker pull "+e.Image)
 		var err error

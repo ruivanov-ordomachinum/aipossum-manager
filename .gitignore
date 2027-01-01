@@ -7,7 +7,6 @@
 *.p12
 db/*.sqlite
 db/*.sqlite3
-deploy/compose/secrets/
 
 # Артефакты сборки/зависимости
 node_modules/
@@ -33,3 +32,4 @@ tmp/
 # Локальное: worktree Claude Code и архив для выкладки на Spark
 .claude/worktrees/
 stage.tar
+ui/dist-demo/

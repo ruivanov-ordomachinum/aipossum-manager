@@ -170,24 +170,41 @@ def _covers(cert: x509.Certificate, names: list[str]) -> bool:
 
 
 WEB_CA_TTL_DAYS = 3650
-# Корень дашборда ограничен NameConstraints: даже утёкший ключ не подпишет чужой сайт — только частные адреса,
-# localhost/.local и имя этого узла. Браузеры (Chrome, Firefox, Windows) проверяют ограничения и у своих корней.
+# Корень дашборда ограничен NameConstraints: даже утёкший ключ не подпишет чужой сайт — только имена этого узла и
+# адреса его сетей (сеть целиком: новый адрес от DHCP не требует нового импорта на ПК). Браузеры (Chrome, Firefox,
+# Windows) проверяют ограничения и у своих корней. Корни до 0.4.3 шире — все частные адреса и .local; они остаются как есть.
 _PRIVATE_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10")
 
 
-def _ca_dns(names: list[str]) -> list[str]:
+def _private(ip: str) -> bool:
+    return any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in _PRIVATE_NETS)
+
+
+def _limits(names: list[str], nets: list[ipaddress.IPv4Network]) -> list[x509.GeneralName]:
+    """Что разрешить новому корню: имена узла, localhost и сети, в которых он стоит."""
     host = socket.gethostname()
-    return list(dict.fromkeys(["localhost", "local", host, *[n for n in names if not _is_ip(n)]]))
+    dns = dict.fromkeys(["localhost", host, f"{host}.local", *[n for n in names if not _is_ip(n)]])
+    ips = [ipaddress.ip_address(n) for n in names if _is_ip(n) and _private(n)]
+    allowed = [ipaddress.ip_network("127.0.0.0/8"), *nets]
+    allowed += [ipaddress.ip_network(ip) for ip in ips if not any(ip in n for n in allowed)]
+    return [x509.DNSName(d) for d in dns] + [x509.IPAddress(n) for n in dict.fromkeys(allowed)]
 
 
-def _permitted(name: str, dns: list[str]) -> bool:
+def _permits(ca: x509.Certificate, name: str) -> bool:
+    trees = ca.extensions.get_extension_for_class(x509.NameConstraints).value.permitted_subtrees or []
     if _is_ip(name):
-        ip = ipaddress.ip_address(name)
-        return any(ip in ipaddress.ip_network(n) for n in _PRIVATE_NETS)
-    return any(name == d or name.endswith("." + d) for d in dns)
+        return any(isinstance(t, x509.IPAddress) and ipaddress.ip_address(name) in t.value for t in trees)
+    return any(isinstance(t, x509.DNSName) and (name == t.value or name.endswith("." + t.value)) for t in trees)
 
 
-def web_ca(pki_dir: Path, names: list[str]) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey, bool]:
+def not_covered(pki_dir: Path, names: list[str]) -> list[str]:
+    """Имена и частные адреса узла, на которые его корень не действует (узел переехал в другую сеть)."""
+    ca = x509.load_pem_x509_certificate((pki_dir / "web-ca.pem").read_bytes())
+    return [n for n in names if not _permits(ca, n) and (not _is_ip(n) or _private(n))]
+
+
+def web_ca(pki_dir: Path, names: list[str],
+           nets: list[ipaddress.IPv4Network]) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey, bool]:
     """Локальный корень дашборда (не CA кластера): web-ca.pem кладётся в доверенные на ПК один раз, а leaf
     под ним перевыпускается при смене адресов (DHCP Wi-Fi, QSFP-линк) без повторного импорта (2026-12-28)."""
     key_path, cert_path = pki_dir / "web-ca.key", pki_dir / "web-ca.pem"
@@ -198,8 +215,6 @@ def web_ca(pki_dir: Path, names: list[str]) -> tuple[x509.Certificate, ec.Ellipt
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"DGX Spark Manager dashboard CA ({socket.gethostname()})"),
                       x509.NameAttribute(NameOID.ORGANIZATION_NAME, "DGX Spark Manager")])
-    permitted = [x509.DNSName(d) for d in _ca_dns(names)] + \
-                [x509.IPAddress(ipaddress.ip_network(n)) for n in _PRIVATE_NETS]
     cert = (
         x509.CertificateBuilder()
         .subject_name(name).issuer_name(name).public_key(key.public_key())
@@ -211,7 +226,7 @@ def web_ca(pki_dir: Path, names: list[str]) -> tuple[x509.Certificate, ec.Ellipt
                                      content_commitment=False, key_encipherment=False,
                                      data_encipherment=False, key_agreement=False,
                                      encipher_only=False, decipher_only=False), critical=True)
-        .add_extension(x509.NameConstraints(permitted_subtrees=permitted, excluded_subtrees=None), critical=True)
+        .add_extension(x509.NameConstraints(permitted_subtrees=_limits(names, nets), excluded_subtrees=None), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256())
     )
@@ -223,17 +238,15 @@ def web_ca(pki_dir: Path, names: list[str]) -> tuple[x509.Certificate, ec.Ellipt
     return cert, key, True
 
 
-def web_cert(pki_dir: Path, names: list[str]) -> tuple[Path, Path, bool]:
+def web_cert(pki_dir: Path, names: list[str], nets: list[ipaddress.IPv4Network] | None = None) -> tuple[Path, Path, bool]:
     """Сертификат HTTPS дашборда → (key_path, cert_path, выпущен_заново). cert_path — цепочка leaf + корень.
 
     Leaf подписан локальным корнем web_ca (в доверенные на ПК кладётся web-ca.pem, один раз). Переиспользуется
     между рестартами; новый — если нет файла, подписан не этим корнем, до конца срока меньше WEB_RENEW_DAYS или в
     SAN не хватает имени/адреса. Прежние имена сохраняются: пропавший и вернувшийся адрес не перевыпускает снова."""
     pki_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    ca, ca_key, ca_new = web_ca(pki_dir, names)
-    ca_dns = [str(v.value) for v in ca.extensions.get_extension_for_class(x509.NameConstraints).value
-              .permitted_subtrees or [] if isinstance(v, x509.DNSName)]
-    names = [n for n in names if _permitted(n, ca_dns)]   # имя вне ограничений корня сломало бы весь сертификат
+    ca, ca_key, ca_new = web_ca(pki_dir, names, host_networks() if nets is None else nets)
+    names = [n for n in names if _permits(ca, n)]         # имя вне ограничений корня сломало бы весь сертификат
     key_path, cert_path = pki_dir / "web.key", pki_dir / "web.pem"
     now = dt.datetime.now(dt.UTC).replace(microsecond=0)
     if key_path.exists() and cert_path.exists() and not ca_new:
@@ -247,7 +260,7 @@ def web_cert(pki_dir: Path, names: list[str]) -> tuple[Path, Path, bool]:
                    [str(v) for v in old.get_values_for_type(x509.IPAddress)]
         except x509.ExtensionNotFound:
             prev = []
-        names = list(dict.fromkeys([*names, *[n for n in prev if _permitted(n, ca_dns)]]))
+        names = list(dict.fromkeys([*names, *[n for n in prev if _permits(ca, n)]]))
     key = ec.generate_private_key(ec.SECP256R1())
     dns = next((n for n in names if not _is_ip(n)), "localhost")
     cert = (
@@ -288,21 +301,24 @@ def _is_ip(n: str) -> bool:
 _VIRTUAL_IF = ("lo", "docker", "br-", "veth", "virbr", "cni", "flannel", "tailscale", "zt")
 
 
+def _interfaces() -> list[ipaddress.IPv4Interface]:
+    """IPv4 физических интерфейсов: LAN, Wi-Fi, прямой линк."""
+    try:
+        out = subprocess.run(["ip", "-o", "-4", "addr", "show"],  # noqa: S607 — iproute2 из PATH
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = [line.split() for line in out.splitlines()]
+    return [ipaddress.ip_interface(r[3]) for r in rows if len(r) >= 4 and not r[1].startswith(_VIRTUAL_IF)]
+
+
+def host_networks() -> list[ipaddress.IPv4Network]:
+    return list(dict.fromkeys(i.network for i in _interfaces() if _private(str(i.ip))))
+
+
 def host_names() -> list[str]:
     """Имена и адреса, по которым к узлу ходят с ПК: hostname, hostname.local, localhost, 127.0.0.1 и IPv4
     физических интерфейсов (LAN, Wi-Fi, линк). Мосты docker/veth не берём — они появляются и пропадают,
     и сертификат перевыпускался бы на каждом старте модели."""
     host = socket.gethostname()
-    names = [host, f"{host}.local", "localhost", "127.0.0.1"]
-    try:
-        out = subprocess.run(["ip", "-o", "-4", "addr", "show"],  # noqa: S607 — iproute2 из PATH
-                             capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.SubprocessError):
-        out = ""
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and not parts[1].startswith(_VIRTUAL_IF):
-            ip = parts[3].split("/")[0]
-            if ip not in names:
-                names.append(ip)
-    return names
+    return list(dict.fromkeys([host, f"{host}.local", "localhost", "127.0.0.1", *[str(i.ip) for i in _interfaces()]]))

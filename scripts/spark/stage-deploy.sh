@@ -40,9 +40,9 @@ stop_all
 echo "== сборка агента и UI в одноразовых контейнерах"
 # внутри контейнера — root, результат отдаём пользователю: иначе install.sh не сможет заменить эти каталоги
 ME=$(id -u):$(id -g)
-docker run --rm -v "$D/agent":/src -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.26.12 \
+docker run --rm -v "$D/agent":/src -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 \
   sh -c "go build -ldflags '-X main.version=$VER+$REV' -o dist/dgx-agent ./cmd/dgx-agent && chown -R $ME dist"
-docker run --rm -v "$D/ui":/src -w /src node:22 sh -c "npm ci --no-audit --no-fund && npm run build && chown -R $ME dist node_modules"
+docker run --rm -v "$D/ui":/src -w /src node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 sh -c "npm ci --no-audit --no-fund && npm run build && chown -R $ME dist node_modules"
 
 echo "== CP"
 [ -x .venv/bin/python ] || python3 -m venv .venv
@@ -97,7 +97,7 @@ if [ ! -f "$STATE/agent.json" ]; then
   TOK=$(DGX_DATA_DIR=$D/data .venv/bin/dgx-cp admin-token)      # не по admin.pw: пароль могли сменить
   CODE=$(curl -s -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' -d '{"name":"spark-1"}' \
     http://127.0.0.1:8080/api/v1/nodes | python3 -c 'import json,sys;print(json.load(sys.stdin)["pairing_code"])')
-  agent/dist/dgx-agent join --state-dir "$STATE" --cp http://127.0.0.1:8080 --grpc 127.0.0.1:18443 --insecure-bootstrap --code "$CODE"
+  agent/dist/dgx-agent join --state-dir "$STATE" --cp http://127.0.0.1:8080 --grpc 127.0.0.1:18443 --code "$CODE"
 fi
 restart_agent
 sleep 8

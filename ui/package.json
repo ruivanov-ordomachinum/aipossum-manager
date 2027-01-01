@@ -1,12 +1,14 @@
 {
   "name": "dgx-ui",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.4.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "demo": "vite -c vite.demo.config.ts",
+    "build:demo": "vite build -c vite.demo.config.ts"
   },
   "dependencies": {
     "react": "18.3.1",

@@ -6,6 +6,7 @@ pairing_code: 24 символа, TTL settings.pairing_ttl_s, одноразов�
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import secrets
 import sqlite3
@@ -19,7 +20,7 @@ from ..db import now_ms, setting, tx
 from ..errors import ApiError
 from ..history import NODE_INTS, node_queries, range_buckets
 from ._common import client_ip, compact, db
-from .operations import get_op, insert_op
+from .operations import get_op, insert_op, open_operation
 
 router = APIRouter(tags=["nodes"])
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без 0/O/1/I — код вводят руками
@@ -29,13 +30,21 @@ def _sha(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def _proof(code_sha: str, who: str, *fields: str) -> str:
+    """Подпись сопряжения: HMAC на коде, который администратор перенёс с одного узла на другой руками. Сам код по сети
+    не идёт (сопряжение — по HTTP прямого линка), подменить ключ узла или корень кластера без него нельзя."""
+    text = "\0".join(("dgx-pair-v1", who, *fields))
+    return hmac.new(bytes.fromhex(code_sha), text.encode(), hashlib.sha256).hexdigest()
+
+
 class NodeCreate(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
     tags: list[str] = Field(default_factory=list, max_length=32)
 
 
 class PairRequest(BaseModel):
-    pairing_code: str = Field(min_length=1, max_length=64)
+    proof: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    pairing_code: str | None = Field(default=None, min_length=1, max_length=64)    # агенты до 0.4.3
     public_key_pem: str = Field(min_length=1, max_length=4096)
     hostname: str | None = Field(default=None, max_length=255)
 
@@ -159,14 +168,8 @@ def update_agent(node_id: str, request: Request, p: Principal = require("admin")
         raise ApiError("conflict", "агент не может обновить себя: " + (can[1] or "эта версия агента ещё не умеет — "
                        "обновите её один раз вручную"))
     with tx(con):
-        # короткие команды (logs, net, weights_scan) не мешают: CP повторит их после переподключения
-        busy = con.execute("SELECT kind FROM operation WHERE status IN ('queued','running')"
-                           " AND kind NOT IN ('logs','net','weights_scan')"
-                           " AND json_extract(payload,'$.node_id')=? LIMIT 1", (node_id,)).fetchone()
-        if busy:
-            raise ApiError("conflict", "агент уже обновляется" if busy["kind"] == "agent_update" else
-                           "на узле идёт другая операция (запуск модели, загрузка, установка движка) — дождитесь её конца",
-                           {"kind": busy["kind"]})
+        if busy := open_operation(con, node_id):
+            raise ApiError("conflict", "агент уже обновляется" if busy[0] == "agent_update" else busy[1], {"kind": busy[0]})
         oid = st.dispatcher.submit("agent_update", node_id, {"from": r["agent_version"], "to": info.version,
                                                              "sha256": info.sha256, "size": info.size, "by": p.username})
     st.dispatcher.flush(node_id, oid)
@@ -179,7 +182,14 @@ def pair(body: PairRequest, request: Request) -> dict:
     ip = client_ip(request)
     st.pair_limiter.check("pair", ip)
     con = st.db
-    r = con.execute("SELECT * FROM node WHERE pairing_code=?", (_sha(body.pairing_code.strip().upper()),)).fetchone()
+    if body.proof:
+        r = next((n for n in con.execute("SELECT * FROM node WHERE pairing_code IS NOT NULL").fetchall()
+                  if hmac.compare_digest(_proof(n["pairing_code"], "agent", body.public_key_pem, body.hostname or ""),
+                                         body.proof)), None)
+    elif body.pairing_code:
+        r = con.execute("SELECT * FROM node WHERE pairing_code=?", (_sha(body.pairing_code.strip().upper()),)).fetchone()
+    else:
+        raise ApiError("bad_request", "нужен proof")
     if r is not None and r["paired_at_ms"] is not None:
         raise ApiError("conflict", "pairing_code уже использован")
     if r is None or r["revoked"] or (r["pairing_expires_ms"] or 0) < now_ms():
@@ -198,6 +208,7 @@ def pair(body: PairRequest, request: Request) -> dict:
     st.pair_limiter.reset("pair", ip)
     rotate_at = now + int((not_after - now) * 0.8)
     return {"node_id": r["id"], "cert_pem": cert_pem, "ca_pem": st.ca.ca_pem,
+            "proof": _proof(r["pairing_code"], "cp", body.public_key_pem, r["id"], cert_pem, st.ca.ca_pem),
             "expires_ms": not_after, "rotate_at_ms": rotate_at}
 
 
@@ -225,7 +236,8 @@ def node_history(node_id: str, request: Request, from_ms: int = Query(alias="fro
 
 
 def purge_node(con: sqlite3.Connection, node_id: str) -> None:
-    """Снимок узла, который больше не вернётся (отозван): инвентарь весов, окружения на нём, привязки моделей.
+    """Снимок узла, который больше не вернётся (отозван): инвентарь весов, окружения на нём, привязки моделей и
+    незавершённые операции — ответить на них уже некому, а открытая операция не даёт обновить менеджер.
     Файлы на самом узле не трогаются — CP просто перестаёт их показывать («Удалить» туда всё равно не дойдёт).
     История (журнал запросов, переходов, алерты) остаётся. Вызывать внутри tx()."""
     for t in ("weights_entry", "weights_scan", "environment_node", "model_node"):
@@ -235,6 +247,13 @@ def purge_node(con: sqlite3.Connection, node_id: str) -> None:
                 " WHERE node_id=?", (now_ms(), node_id))
     con.execute("UPDATE alert_event SET state='resolved', resolved_at_ms=? WHERE node_id=? AND state!='resolved'",
                 (now_ms(), node_id))
+    con.execute("UPDATE operation SET status='cancelled', error='узел удалён', finished_at_ms=?"
+                " WHERE status IN ('queued','running') AND json_extract(payload,'$.node_id')=?", (now_ms(), node_id))
+    con.execute("UPDATE environment SET status=CASE WHEN EXISTS (SELECT 1 FROM environment_node n WHERE"
+                " n.env_id=environment.id AND n.status='installed') THEN 'ready' ELSE 'error' END WHERE status='installing'"
+                " AND NOT EXISTS (SELECT 1 FROM operation o WHERE o.kind='env_install' AND o.status IN ('queued','running')"
+                " AND json_extract(o.payload,'$.engine')=environment.engine"
+                " AND json_extract(o.payload,'$.version')=environment.version)")
     for e in con.execute("SELECT id FROM environment WHERE status='ready'").fetchall():
         if not con.execute("SELECT 1 FROM environment_node WHERE env_id=?", (e["id"],)).fetchone():
             con.execute("UPDATE environment SET status='created' WHERE id=?", (e["id"],))

@@ -79,3 +79,10 @@ bash scripts/spark/sec-refresh.sh rollback dgx-kit/vllm:0.29-gb10.1
 ```
 
 Чужие образы (`vllm/vllm-openai:…`) скрипт не переименовывает — печатает команду сборки слоя под своим именем.
+
+# Стенд из исходников (`~/dgx-stage1`) — команды, убранные из docs/install.md
+
+- Перевести установку `stage-deploy.sh` в обычную: `bash install.sh --check --dir ~/dgx-stage1`, затем без `--check`.
+  Узел, ключи, пользователи и шлюз остаются прежними, дальше работает обновление кнопкой.
+- Второй узел по линку на стенде: `bash scripts/spark/node-link.sh on 10.10.10.1` (вместо `install.sh --link-addr`).
+- HTTPS дашборда на стенде: `bash scripts/spark/web-https.sh on|off|status` (status печатает отпечаток корня).

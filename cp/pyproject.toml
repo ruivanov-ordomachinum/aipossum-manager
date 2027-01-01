@@ -1,6 +1,6 @@
 [project]
 name = "dgx-cp"
-version = "0.4.2"
+version = "0.4.3"
 description = "DGX Spark Manager — Control Plane (FastAPI). Контракт: ../openapi.yaml v0.3"
 requires-python = ">=3.12"
 dependencies = [
