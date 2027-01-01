@@ -73,9 +73,9 @@ construites localement sur un nœud sont copiées automatiquement sur l’autre.
 
 ## Nodes
 
-- **Add node** fournit un code d’appairage à usage unique pour le second Spark (voir [install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link)).
+- **Add node** fournit un code d’appairage à usage unique pour le second Spark (voir [install.md](install.md#a-second-node-two-sparks-direct-qsfp-link)).
 - **Reconnect** réappaire un nœud resté éteint plus longtemps que la durée de son certificat, en conservant son identité.
-- **Network** modifie les réglages Wi-Fi et IPv4 avec retour arrière automatique (voir [install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
+- **Network** modifie les réglages Wi-Fi et IPv4 avec retour arrière automatique (voir [install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
 - **Manager version** affiche la version installée, recherche de nouvelles versions et met à jour le gestionnaire et
   les agents en un clic, avec retour arrière automatique.
 

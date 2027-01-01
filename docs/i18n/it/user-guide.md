@@ -71,9 +71,9 @@ copiate automaticamente sull’altro.
 
 ## Nodes
 
-- **Add node** fornisce un codice di abbinamento monouso per il secondo Spark (vedi [install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link)).
+- **Add node** fornisce un codice di abbinamento monouso per il secondo Spark (vedi [install.md](install.md#a-second-node-two-sparks-direct-qsfp-link)).
 - **Reconnect** riabbina un nodo rimasto spento più a lungo della validità del suo certificato, mantenendone l’identità.
-- **Network** cambia le impostazioni Wi-Fi e IPv4 con ripristino automatico (vedi [install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
+- **Network** cambia le impostazioni Wi-Fi e IPv4 con ripristino automatico (vedi [install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
 - **Manager version** mostra la versione installata, cerca nuove release e aggiorna manager e agenti con un clic, con
   ripristino automatico.
 

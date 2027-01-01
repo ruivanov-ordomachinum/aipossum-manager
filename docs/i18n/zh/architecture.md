@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 7a7a863 -->
+<!-- translated from docs/architecture.md @ f3ef48f -->
 > 译自英文。如有出入，以[英文原文](../../architecture.md)为准。
 
 # 架构
@@ -77,16 +77,19 @@ flowchart LR
 - **用户：** 本地账户（argon2id），角色为 viewer、operator 和 admin。仪表盘使用 HttpOnly 会话 Cookie；脚本使用短期 JWT
   （在节点上运行 `dgx-cp admin-token`）。登录尝试次数有限制。
 - **代理：** 控制平面内的集群 CA（`data/pki/`）为每个代理签发证书（30 天，到 80% 时自动续期）。配对使用 Nodes 页面上的
-  一次性代码（15 分钟有效）。被吊销的节点每次连接都会被拒绝。关机时间超过证书有效期的节点，用 “Reconnect” 重新配对。
-- **仪表盘 HTTPS：** 独立的本地根证书（`data/pki/web-ca.pem`），通过 NameConstraints 限制为私有地址、`localhost`、`.local`
-  和节点名。在电脑上信任它一次即可；节点证书会自动重新签发。
+  一次性代码（15 分钟有效）；代码本身从不经过网络，双方只证明自己知道它。被吊销的节点每次连接都会被拒绝。关机时间超过证书有效期的节点，
+  用 “Reconnect” 重新配对。
+- **仪表盘 HTTPS：** 独立的本地根证书（`data/pki/web-ca.pem`），通过 NameConstraints 限制为节点名、`localhost` 和节点所在的网络。
+  在电脑上信任它一次即可；节点证书会自动重新签发。也可以改用你自己的证书（`DGX_CP_TLS_CERT`、`DGX_CP_TLS_KEY`）。
 - **网关客户端：** LiteLLM 虚拟密钥，在网关页面创建和轮换。在 `:4000` 上它们以明文传输；跨网络访问时建议使用
   `https://<节点>:8443/gateway/v1`。
 - **ComfyUI 和 MCP：** 浏览器中使用仪表盘登录，或使用每个实例的代理密钥（`dgxk_…`），它只能访问批处理 API 和 `/mcp`。
 - **静态存储的机密：** Hugging Face 令牌及其他机密使用 AES-GCM 加密（`data/keys/secrets.key`）。
+- **节点规则：** 代理按节点自己的 `policy.json` 规则检查每条命令（允许的目录、镜像、仪表盘能否更新代理）。密钥和管理器自身的文件始终禁止访问。
+- **备份：** 用 [age](https://age-encryption.org) 密钥加密，其私钥部分不保存在节点上（`dgx-cp backup-key new`）。
 - **发布版：** 安装包由所有者签名；一键更新前管理器会校验签名。
 
-在把节点暴露到你无法控制的网络之前，请先阅读 [SECURITY.md](../../../SECURITY.md)。
+在把节点暴露到你无法控制的网络之前，请先阅读 [SECURITY.md](SECURITY.md)。
 
 ## 模型生命周期
 
@@ -95,7 +98,8 @@ flowchart LR
    代理把它们下载到权重缓存并校验哈希。投机解码的草稿模型也以同样方式下载。
 3. **放置。** 调度器选择一个装有该引擎且空闲内存足够的节点（GB10 是统一内存；CUDA 需要的是*空闲*内存而不是*可用*内存，
    所以代理会先把缓存的权重文件从页缓存中清出）。优先选择已有权重的节点。
-4. **启动。** 代理用生成的参数、挂载和 JIT 缓存启动容器并报告健康状态。引擎仍在编译内核时，启动期限会相应延长。
+4. **启动。** 代理按节点的 `policy.json` 检查命令，用生成的参数、挂载和 JIT 缓存启动容器（不带额外的 Linux capabilities，
+   启用 `no-new-privileges`）并报告健康状态。引擎仍在编译内核时，启动期限会相应延长。
 5. **服务。** 已发布的模型以其公开名称出现在网关中。指标进入 Prometheus。
 6. **迁移。** 如果某个节点 30 秒没有发送心跳，它上面的模型会被标记为 `needs_relocation`，并在容量允许时迁移到另一个节点。
    丢失的节点恢复后，其上残留的容器会被停止。
@@ -104,10 +108,11 @@ flowchart LR
 ## 运维
 
 - **安装与升级：** `scripts/release.sh` 生成离线安装包；`install.sh` 把它作为 systemd 用户服务安装或升级到 `~/dgx`。
-  参见 [install.md](../../install.md)。
+  失败的升级会被回滚。参见 [install.md](install.md)。
 - **一键更新：** 管理器每天向 GitHub 查询一次是否有新版本。管理员在 Nodes 页面更新；如果新版本无法启动或代理没有重新连接，
   会恢复之前的版本、设置和注册表。其他节点的代理在同一页面更新，并会自行回滚。
-- **备份：** 注册表和网关数据库每晚备份到 `data/backups/`（保留 14 份）。
+- **备份：** 注册表、密钥、集群 CA 和网关数据库每晚备份到 `data/backups/`（保留 14 份），设置备份密钥后即加密；
+  用 `scripts/spark/restore.sh` 恢复。参见 [install.md](install.md#backups)。
 - **离线套件：** `scripts/kit.py export|verify|import` 把安装包、引擎镜像、权重和已预热的 JIT 缓存复制到外部硬盘，并在没有网络的节点上恢复。
 - **节点网络：** 在 Nodes 页面设置 Wi-Fi 和 IPv4，在 NetworkManager 检查点下生效；90 秒内未确认则自动回滚。QSFP 链路永不更改。
 - **可观测性：** 节点和模型图表、告警（控制平面轮询 Prometheus）、网关请求日志、带 `trace_id` 的 JSON 日志

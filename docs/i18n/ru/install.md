@@ -1,4 +1,4 @@
-<!-- translated from docs/install.md @ 89246d6 -->
+<!-- translated from docs/install.md @ f3ef48f -->
 > Перевод с английского. Если тексты расходятся, верен [английский](../../install.md).
 
 # Установка AIPossum Manager на DGX OS

@@ -1,4 +1,4 @@
-<!-- translated from public/SECURITY.md @ 89246d6 -->
+<!-- translated from public/SECURITY.md @ f3ef48f -->
 > Übersetzung aus dem Englischen. Bei Abweichungen gilt der [englische Text](../../../SECURITY.md).
 
 # Sicherheit

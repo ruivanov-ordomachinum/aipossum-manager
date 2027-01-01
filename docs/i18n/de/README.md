@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 86246cd -->
+<!-- translated from public/README.md @ 6c07a26 -->
 > Übersetzung aus dem Englischen. Bei Abweichungen gilt der [englische Text](../../../README.md).
 
 # AIPossum Manager für NVIDIA DGX Spark

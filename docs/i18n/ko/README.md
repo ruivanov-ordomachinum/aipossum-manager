@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 7a7a863 -->
+<!-- translated from public/README.md @ 6c07a26 -->
 > 영어 원문을 번역한 문서입니다. 내용이 다르면 [영어 원문](../../../README.md)이 우선합니다.
 
 # AIPossum Manager for NVIDIA DGX Spark
@@ -22,8 +22,8 @@ NVIDIA DGX Spark(GB10) 한 대 또는 두 대에서 LLM을 실행하고 서비�
 - **게이트웨이:** `:4000/v1`의 LiteLLM. 전용 Postgres, 가상 키(생성, 교체, 범위 지정), 폴백이 있는 라우트, 요청 로그.
 - **채팅과 벤치마크:** 테스트 채팅(엔진 직접 또는 게이트웨이 경유, 자체 SearXNG를 통한 웹 검색은 선택 사항)과
   속도, needle-in-a-haystack, 샌드박스 코드 테스트, GSM8K, MMLU-Pro, IFEval 벤치마크.
-- **운영:** 온도 정책, 레지스트리 야간 백업, 네트워크가 없는 환경에 설치하기 위한 오프라인 키트(`scripts/kit.py`),
-  서명된 릴리스에서 매니저와 에이전트를 원클릭으로 업데이트(잘못된 릴리스는 자동 롤백),
+- **운영:** 온도 정책, 야간 백업(암호화 선택 가능), 네트워크가 없는 환경에 설치하기 위한 오프라인 키트(`scripts/kit.py`),
+  서명된 릴리스에서 매니저와 에이전트 업데이트(대시보드 또는 콘솔에서, 잘못된 릴리스는 자동 롤백),
   노드 네트워크 설정(Wi-Fi/IPv4, 자동 롤백), 이름 제약이 있는 로컬 CA를 사용한 LAN HTTPS.
 
 ## 요구 사항
@@ -48,13 +48,13 @@ v0.4.0 이후 릴리스에는 인터넷에 연결된 노드를 위해 이미지�
 
 첫 관리자 비밀번호는 `~/dgx/admin.pw`(0600)에 있습니다. 대시보드는 `https://localhost:8443`, 게이트웨이는 `http://localhost:4000/v1`입니다.
 `--lan`을 사용하면 `localhost`를 노드 주소로 바꾸세요. 사용하지 않으면 터널을 통해 접속합니다:
-`ssh -L 8443:127.0.0.1:8443 <사용자>@<노드>`. 업그레이드도 같은 스크립트로 합니다. 사용자 설정은 `~/dgx/cp.local.env`에 둡니다.
+`ssh -L 8443:127.0.0.1:8443 <사용자>@<노드>`. 업그레이드도 같은 스크립트로 하며, 실패하면 롤백됩니다. 사용자 설정은 `~/dgx/cp.local.env`에 둡니다.
 
 엔진 이미지는 공개되지 않습니다. 노드에서 `docker/` 또는 `scripts/spark/vllm-update.py`와
 `scripts/spark/build-llamacpp.sh`로 빌드한 뒤 Engines 페이지에서 추가하세요.
 
 업그레이드, 두 번째 노드, Windows에서 HTTPS 인증서 신뢰, 네트워크가 없는 환경에 설치하는 방법을 포함한 전체 가이드는
-[`docs/install.md`](../../install.md)(영어)에 있습니다.
+[install.md](install.md)에 있습니다.
 
 내부 이름(`dgx-cp`, `dgx-agent` 서비스, `~/dgx`, `dgx-kit/*` 이미지)은 AIPossum이라는 이름보다 먼저 생겼으며, 기존 설치와의 호환성을 위해 유지합니다.
 
@@ -84,7 +84,7 @@ bash scripts/gate0.sh               # 계약 일관성 검사
 
 ## 보안
 
-직접 관리하지 않는 네트워크에 노드를 노출하기 전에 [SECURITY.md](../../../SECURITY.md)를 읽어 주세요.
+직접 관리하지 않는 네트워크에 노드를 노출하기 전에 [SECURITY.md](SECURITY.md)를 읽어 주세요.
 
 ## 감사의 말
 

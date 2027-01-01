@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 89246d6 -->
+<!-- translated from docs/architecture.md @ f3ef48f -->
 > Перевод с английского. Если текст расходится с [английским](../../architecture.md), верен английский.
 
 # Архитектура

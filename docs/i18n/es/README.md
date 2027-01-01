@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 7a7a863 -->
+<!-- translated from public/README.md @ 6c07a26 -->
 > Traducción del inglés. Si hay diferencias, prevalece el [texto en inglés](../../../README.md).
 
 # AIPossum Manager para NVIDIA DGX Spark
@@ -24,10 +24,10 @@ LiteLLM compatible con OpenAI con claves de API. También trae telemetría, aler
   respaldo y registro de peticiones.
 - **Chat y benchmark:** chat de prueba (directo o a través de la pasarela, con búsqueda web opcional mediante tu propio
   SearXNG), benchmarks de velocidad, «aguja en un pajar», pruebas de código en un entorno aislado, GSM8K, MMLU-Pro e IFEval.
-- **Operación:** política térmica, copias de seguridad nocturnas del registro, un kit sin conexión para instalaciones
-  sin red (`scripts/kit.py`), actualización del gestor y de los agentes con un clic desde versiones firmadas (una
-  versión rota se revierte), ajustes de red de los nodos (Wi-Fi/IPv4 con reversión automática), HTTPS en la red local
-  con una CA local restringida por nombres.
+- **Operación:** política térmica, copias de seguridad nocturnas (cifradas si quieres), un kit sin conexión para
+  instalaciones sin red (`scripts/kit.py`), actualización del gestor y de los agentes desde versiones firmadas, desde el
+  panel o la consola (una versión defectuosa se revierte), ajustes de red de los nodos (Wi-Fi/IPv4 con reversión
+  automática), HTTPS en la red local con una CA local limitada por nombres.
 
 ## Requisitos
 
@@ -53,13 +53,13 @@ Las versiones posteriores a v0.4.0 también ofrecen en Assets un paquete listo s
 
 La primera contraseña de administrador está en `~/dgx/admin.pw` (0600). El panel se sirve en `https://localhost:8443`
 y la pasarela en `http://localhost:4000/v1`; con `--lan`, sustituye `localhost` por la dirección del nodo. Sin esa
-opción, usa un túnel: `ssh -L 8443:127.0.0.1:8443 <usuario>@<nodo>`. Para actualizar se usa el mismo script. Tus
+opción, usa un túnel: `ssh -L 8443:127.0.0.1:8443 <usuario>@<nodo>`. Para actualizar se usa el mismo script; una actualización fallida se revierte. Tus
 propios ajustes van en `~/dgx/cp.local.env`.
 
 Las imágenes de los motores no se publican. Compílalas en el nodo, desde `docker/` o con
 `scripts/spark/vllm-update.py` y `scripts/spark/build-llamacpp.sh`, y añádelas en la página Engines.
 
-La guía completa está en [`docs/install.md`](../../install.md) (en inglés): actualizaciones, un segundo nodo, confianza
+La guía completa está en [install.md](install.md): actualizaciones, un segundo nodo, confianza
 HTTPS en Windows e instalación sin red.
 
 Los nombres internos (servicios `dgx-cp` y `dgx-agent`, `~/dgx`, imágenes `dgx-kit/*`) son anteriores al nombre
@@ -92,7 +92,7 @@ bash scripts/gate0.sh               # comprobaciones de coherencia de los contra
 
 ## Seguridad
 
-Lee [SECURITY.md](../../../SECURITY.md) antes de exponer un nodo a una red que no controlas.
+Lee [SECURITY.md](SECURITY.md) antes de exponer un nodo a una red que no controlas.
 
 ## Agradecimientos
 

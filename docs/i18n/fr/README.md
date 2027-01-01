@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 7a7a863 -->
+<!-- translated from public/README.md @ 6c07a26 -->
 > Traduction de l’anglais. En cas de divergence, le [texte anglais](../../../README.md) fait foi.
 
 # AIPossum Manager pour NVIDIA DGX Spark
@@ -28,10 +28,10 @@ benchmarks sont incluses.
 - **Chat et benchmark :** chat de test (direct ou via la passerelle, recherche web optionnelle via votre propre
   SearXNG), benchmarks de vitesse, « aiguille dans une botte de foin », tests de code dans un bac à sable, GSM8K,
   MMLU-Pro et IFEval.
-- **Exploitation :** politique thermique, sauvegardes nocturnes du registre, kit hors ligne pour les installations sans
-  réseau (`scripts/kit.py`), mise à jour du gestionnaire et des agents en un clic depuis des versions signées (une
-  version défaillante est annulée), réglages réseau des nœuds (Wi-Fi/IPv4 avec retour arrière automatique), HTTPS sur
-  le réseau local avec une AC locale restreinte par noms.
+- **Exploitation :** politique thermique, sauvegardes nocturnes (chiffrées si vous le souhaitez), kit hors ligne pour
+  les installations sans réseau (`scripts/kit.py`), mise à jour du gestionnaire et des agents depuis des versions
+  signées, par le tableau de bord ou la console (une version défaillante est annulée), réglages réseau des nœuds
+  (Wi-Fi/IPv4 avec retour arrière automatique), HTTPS sur le réseau local avec une AC locale restreinte par noms.
 
 ## Prérequis
 
@@ -58,13 +58,12 @@ nœuds ayant accès à Internet.
 
 Le premier mot de passe administrateur est dans `~/dgx/admin.pw` (0600). Le tableau de bord est servi sur
 `https://localhost:8443` et la passerelle sur `http://localhost:4000/v1` ; avec `--lan`, remplacez `localhost` par
-l’adresse du nœud. Sans cette option, passez par un tunnel : `ssh -L 8443:127.0.0.1:8443 <user>@<nœud>`. La mise à
-jour se fait avec le même script. Vos propres réglages vont dans `~/dgx/cp.local.env`.
+l’adresse du nœud. Sans cette option, passez par un tunnel : `ssh -L 8443:127.0.0.1:8443 <user>@<nœud>`. La mise à jour se fait avec le même script ; une mise à jour ratée est annulée. Vos propres réglages vont dans `~/dgx/cp.local.env`.
 
 Les images de moteurs ne sont pas publiées. Construisez-les sur le nœud, depuis `docker/` ou avec
 `scripts/spark/vllm-update.py` et `scripts/spark/build-llamacpp.sh`, puis ajoutez-les sur la page Engines.
 
-Le guide complet est dans [`docs/install.md`](../../install.md) (en anglais) : mises à jour, second nœud, confiance
+Le guide complet est dans [install.md](install.md) : mises à jour, second nœud, confiance
 HTTPS sous Windows et installation sans réseau.
 
 Les noms internes (services `dgx-cp` et `dgx-agent`, `~/dgx`, images `dgx-kit/*`) sont antérieurs au nom AIPossum et
@@ -97,7 +96,7 @@ bash scripts/gate0.sh               # vérifications de cohérence des contrats
 
 ## Sécurité
 
-Lisez [SECURITY.md](../../../SECURITY.md) avant d’exposer un nœud sur un réseau que vous ne contrôlez pas.
+Lisez [SECURITY.md](SECURITY.md) avant d’exposer un nœud sur un réseau que vous ne contrôlez pas.
 
 ## Remerciements
 

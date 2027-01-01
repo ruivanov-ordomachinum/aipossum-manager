@@ -68,9 +68,9 @@ por ambiente e desinstalar os que nenhum modelo usa. Imagens compiladas localmen
 
 ## Nodes
 
-- **Add node** dá um código de pareamento de uso único para o segundo Spark (veja [install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link)).
+- **Add node** dá um código de pareamento de uso único para o segundo Spark (veja [install.md](install.md#a-second-node-two-sparks-direct-qsfp-link)).
 - **Reconnect** pareia de novo um nó que ficou desligado por mais tempo que a validade do certificado, mantendo sua identidade.
-- **Network** muda as configurações de Wi-Fi e IPv4 com reversão automática (veja [install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
+- **Network** muda as configurações de Wi-Fi e IPv4 com reversão automática (veja [install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4)).
 - **Manager version** mostra a versão instalada, procura novas versões e atualiza o gerenciador e os agentes com um
   clique, com reversão automática.
 

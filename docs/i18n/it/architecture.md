@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 7a7a863 -->
+<!-- translated from docs/architecture.md @ f3ef48f -->
 > Traduzione dall’inglese. In caso di differenze vale il [testo inglese](../../architecture.md).
 
 # Architettura
@@ -80,20 +80,26 @@ raggiungono tramite il link. In LAN non si apre nulla di nuovo.
 - **Utenti:** account locali (argon2id) con i ruoli viewer, operator e admin. La dashboard usa un cookie di sessione
   HttpOnly; gli script usano JWT di breve durata (`dgx-cp admin-token` sul nodo). I tentativi di accesso sono limitati.
 - **Agenti:** una CA di cluster nel piano di controllo (`data/pki/`) rilascia a ogni agente un certificato (30 giorni,
-  rinnovato automaticamente all’80%). L’abbinamento usa un codice monouso dalla pagina Nodes (15 minuti). Un nodo
-  revocato viene rifiutato a ogni connessione. Un nodo rimasto spento più a lungo della validità del certificato si
-  riabbina con «Reconnect».
-- **HTTPS della dashboard:** una radice locale separata (`data/pki/web-ca.pem`) limitata con NameConstraints a
-  indirizzi privati, `localhost`, `.local` e al nome del nodo. Fidati di essa una volta sul tuo PC; il certificato del
-  nodo viene riemesso automaticamente.
+  rinnovato automaticamente all’80 %). L’abbinamento usa un codice monouso dalla pagina Nodes (15 minuti); il codice non
+  attraversa mai la rete, entrambe le parti dimostrano di conoscerlo. Un nodo revocato viene rifiutato a ogni
+  connessione. Un nodo rimasto spento più a lungo della validità del certificato si riabbina con «Reconnect».
+- **HTTPS della dashboard:** una radice locale separata (`data/pki/web-ca.pem`) limitata da NameConstraints ai nomi
+  del nodo, a `localhost` e alle reti in cui si trova il nodo. Fidati di essa una volta sul tuo PC; il certificato del
+  nodo viene riemesso automaticamente. Puoi anche usare un certificato tuo (`DGX_CP_TLS_CERT`, `DGX_CP_TLS_KEY`).
 - **Client del gateway:** chiavi virtuali LiteLLM, create e ruotate nella pagina del gateway. Su `:4000` viaggiano in
   chiaro; in rete è preferibile `https://<nodo>:8443/gateway/v1`.
 - **ComfyUI e MCP:** accesso della dashboard nel browser, oppure una chiave agente per istanza (`dgxk_…`) che raggiunge
   solo l’API batch e `/mcp`.
 - **Segreti su disco:** i token Hugging Face e gli altri segreti sono cifrati con AES-GCM (`data/keys/secrets.key`).
-- **Release:** i pacchetti sono firmati dal proprietario; il manager verifica la firma prima di un aggiornamento con un clic.
+- **Regole del nodo:** l’agente verifica ogni comando secondo le regole proprie del nodo in `policy.json` (cartelle
+  consentite, immagini, se la dashboard può aggiornare l’agente). Le chiavi e i file del manager stesso sono sempre
+  chiusi.
+- **Backup:** cifrati con una chiave [age](https://age-encryption.org) la cui parte segreta non è conservata sul nodo
+  (`dgx-cp backup-key new`).
+- **Release:** i pacchetti sono firmati dal proprietario; il manager verifica la firma prima di un aggiornamento con un
+  clic.
 
-Leggi [SECURITY.md](../../../SECURITY.md) prima di esporre un nodo su una rete che non controlli.
+Leggi [SECURITY.md](SECURITY.md) prima di esporre un nodo su una rete che non controlli.
 
 ## Ciclo di vita di un modello
 
@@ -105,8 +111,9 @@ Leggi [SECURITY.md](../../../SECURITY.md) prima di esporre un nodo su una rete c
 3. **Collocazione.** Lo scheduler sceglie un nodo che ha il motore e abbastanza memoria libera (la memoria del GB10 è
    unificata; CUDA ha bisogno di memoria *libera*, non *disponibile*, quindi l’agente prima toglie dalla page cache i
    file dei pesi che vi si trovano). Preferisce il nodo che ha già i pesi.
-4. **Avvio.** L’agente avvia il container con argomenti, mount e cache JIT generati e ne riporta lo stato. Il termine
-   per l’avvio si allunga finché il motore sta ancora compilando i kernel.
+4. **Avvio.** L’agente verifica il comando secondo il `policy.json` del nodo, avvia il container con argomenti, mount e
+   cache JIT generati (senza capability Linux aggiuntive, con `no-new-privileges`) e riporta lo stato. Il termine di
+   avvio si allunga finché il motore sta ancora compilando kernel.
 5. **Servizio.** Un modello pubblicato compare nel gateway con il suo nome pubblico. Le metriche vanno a Prometheus.
 6. **Spostamento.** Se un nodo smette di inviare heartbeat per 30 secondi, i suoi modelli passano a `needs_relocation`
    e si spostano sull’altro nodo se ci stanno. Quando il nodo perso torna, i container rimasti vengono fermati.
@@ -116,12 +123,15 @@ Leggi [SECURITY.md](../../../SECURITY.md) prima di esporre un nodo su una rete c
 ## Gestione
 
 - **Installazione e aggiornamento:** `scripts/release.sh` crea un pacchetto offline; `install.sh` lo installa o lo
-  aggiorna in `~/dgx` come servizi utente di systemd. Vedi [install.md](../../install.md).
+  aggiorna in `~/dgx` come servizi utente systemd. Un aggiornamento fallito viene annullato. Vedi
+  [install.md](install.md).
 - **Aggiornamenti con un clic:** una volta al giorno il manager chiede a GitHub se c’è una nuova release. Un admin
   aggiorna dalla pagina Nodes; se la nuova versione non parte o l’agente non si riconnette, vengono ripristinati
   versione, impostazioni e registro precedenti. Gli agenti degli altri nodi si aggiornano dalla stessa pagina e
   tornano indietro da soli.
-- **Backup:** registro e database del gateway vengono salvati ogni notte in `data/backups/` (ne restano 14).
+- **Backup:** registro, chiavi, CA del cluster e database del gateway vengono salvati ogni notte in `data/backups/`
+  (se ne tengono 14) e cifrati appena è impostata una chiave per i backup; `scripts/spark/restore.sh` li ripristina.
+  Vedi [install.md](install.md#backups).
 - **Kit offline:** `scripts/kit.py export|verify|import` copia un pacchetto, immagini dei motori, pesi e cache JIT già
   calde su un disco esterno e li ripristina su un nodo senza Internet.
 - **Rete del nodo:** impostazioni Wi-Fi e IPv4 dalla pagina Nodes, applicate sotto un checkpoint di NetworkManager che

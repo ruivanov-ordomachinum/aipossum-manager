@@ -58,9 +58,9 @@
 
 ## Nodes
 
-- **Add node** 为第二台 Spark 生成一次性配对码（参见 [install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link)）。
+- **Add node** 为第二台 Spark 生成一次性配对码（参见 [install.md](install.md#a-second-node-two-sparks-direct-qsfp-link)）。
 - **Reconnect** 为关机时间超过证书有效期的节点重新配对，并保留其身份。
-- **Network** 修改 Wi-Fi 和 IPv4 设置，带自动回滚（参见 [install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4)）。
+- **Network** 修改 Wi-Fi 和 IPv4 设置，带自动回滚（参见 [install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4)）。
 - **Manager version** 显示已安装版本，检查新版本，并一键更新管理器和代理，带自动回滚。
 
 ## Alerts

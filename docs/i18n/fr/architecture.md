@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 7a7a863 -->
+<!-- translated from docs/architecture.md @ f3ef48f -->
 > Traduction de l’anglais. En cas de divergence, le [texte anglais](../../architecture.md) fait foi.
 
 # Architecture
@@ -81,21 +81,27 @@ joignent par le lien. Rien de nouveau n’est ouvert sur le réseau local.
   cookie de session HttpOnly ; les scripts utilisent des JWT de courte durée (`dgx-cp admin-token` sur le nœud). Les
   tentatives de connexion sont limitées.
 - **Agents :** une AC de cluster dans le plan de contrôle (`data/pki/`) délivre à chaque agent un certificat (30 jours,
-  renouvelé automatiquement à 80 %). L’appairage utilise un code à usage unique depuis la page Nodes (15 minutes). Un
-  nœud révoqué est refusé à chaque connexion. Un nœud resté éteint plus longtemps que la durée de son certificat est
-  réappairé avec « Reconnect ».
-- **HTTPS du tableau de bord :** une racine locale distincte (`data/pki/web-ca.pem`) restreinte par NameConstraints aux
-  adresses privées, à `localhost`, `.local` et au nom du nœud. Faites-lui confiance une fois sur votre PC ; le
-  certificat du nœud est réémis automatiquement.
+  renouvelé automatiquement à 80 %). L’appairage utilise un code à usage unique depuis la page Nodes (15 minutes) ; le
+  code ne passe jamais sur le réseau, les deux côtés prouvent qu’ils le connaissent. Un nœud révoqué est refusé à chaque
+  connexion. Un nœud resté éteint plus longtemps que la durée de son certificat est réappairé avec « Reconnect ».
+- **HTTPS du tableau de bord :** une racine locale distincte (`data/pki/web-ca.pem`) restreinte par NameConstraints
+  aux noms du nœud, à `localhost` et aux réseaux où se trouve le nœud. Faites-lui confiance une fois sur votre PC ; le
+  certificat du nœud est réémis automatiquement. Vous pouvez aussi utiliser votre propre certificat
+  (`DGX_CP_TLS_CERT`, `DGX_CP_TLS_KEY`).
 - **Clients de la passerelle :** clés virtuelles LiteLLM, créées et renouvelées sur la page de la passerelle. Sur
   `:4000` elles circulent en clair ; sur un réseau, préférez `https://<nœud>:8443/gateway/v1`.
 - **ComfyUI et MCP :** connexion du tableau de bord dans le navigateur, ou clé d’agent par instance (`dgxk_…`) qui
   n’atteint que l’API batch et `/mcp`.
 - **Secrets au repos :** les jetons Hugging Face et autres secrets sont chiffrés en AES-GCM (`data/keys/secrets.key`).
+- **Règles du nœud :** l’agent vérifie chaque commande selon les règles propres au nœud dans `policy.json` (dossiers
+  autorisés, images, droit du tableau de bord de mettre l’agent à jour). Les clés et les fichiers du gestionnaire
+  lui-même sont toujours fermés.
+- **Sauvegardes :** chiffrées avec une clé [age](https://age-encryption.org) dont la partie secrète n’est pas gardée sur
+  le nœud (`dgx-cp backup-key new`).
 - **Versions :** les paquets sont signés par le propriétaire ; le gestionnaire vérifie la signature avant une mise à
   jour en un clic.
 
-Lisez [SECURITY.md](../../../SECURITY.md) avant d’exposer un nœud sur un réseau que vous ne contrôlez pas.
+Lisez [SECURITY.md](SECURITY.md) avant d’exposer un nœud sur un réseau que vous ne contrôlez pas.
 
 ## Cycle de vie d’un modèle
 
@@ -107,7 +113,8 @@ Lisez [SECURITY.md](../../../SECURITY.md) avant d’exposer un nœud sur un rés
 3. **Placement.** L’ordonnanceur choisit un nœud qui possède le moteur et assez de mémoire libre (la mémoire du GB10
    est unifiée ; CUDA a besoin de mémoire *libre* et non *disponible*, l’agent retire donc d’abord du cache de pages
    les fichiers de poids mis en cache). Il privilégie le nœud qui a déjà les poids.
-4. **Démarrage.** L’agent lance le conteneur avec les arguments, montages et caches JIT générés, puis signale son
+4. **Démarrage.** L’agent vérifie la commande selon le `policy.json` du nœud, lance le conteneur avec les arguments,
+   montages et caches JIT générés (sans capacités Linux supplémentaires, avec `no-new-privileges`), puis signale son
    état. Le délai de démarrage est prolongé tant que le moteur compile encore des noyaux.
 5. **Service.** Un modèle publié apparaît dans la passerelle sous son nom public. Les métriques vont à Prometheus.
 6. **Déplacement.** Si un nœud cesse d’envoyer des battements de cœur pendant 30 secondes, ses modèles passent en
@@ -119,13 +126,15 @@ Lisez [SECURITY.md](../../../SECURITY.md) avant d’exposer un nœud sur un rés
 ## Exploitation
 
 - **Installation et mise à jour :** `scripts/release.sh` construit un paquet hors ligne ; `install.sh` l’installe ou
-  le met à jour dans `~/dgx` en services utilisateur systemd. Voir [install.md](../../install.md).
+  le met à jour dans `~/dgx` en services utilisateur systemd. Une mise à jour ratée est annulée. Voir
+  [install.md](install.md).
 - **Mises à jour en un clic :** le gestionnaire interroge GitHub une fois par jour pour une nouvelle version. Un
   administrateur met à jour depuis la page Nodes ; si la nouvelle version ne démarre pas ou si l’agent ne se
   reconnecte pas, la version, les réglages et le registre précédents sont restaurés. Les agents des autres nœuds sont
   mis à jour depuis la même page et reviennent seuls en arrière.
-- **Sauvegardes :** le registre et la base de la passerelle sont sauvegardés chaque nuit dans `data/backups/`
-  (14 conservées).
+- **Sauvegardes :** le registre, les clés, l’AC du cluster et la base de la passerelle sont sauvegardés chaque nuit
+  dans `data/backups/` (14 conservées), chiffrés dès qu’une clé de sauvegarde est définie ; `scripts/spark/restore.sh`
+  les restaure. Voir [install.md](install.md#backups).
 - **Kit hors ligne :** `scripts/kit.py export|verify|import` copie un paquet, des images de moteurs, des poids et des
   caches JIT chauds sur un disque externe et les restaure sur un nœud sans Internet.
 - **Réseau des nœuds :** réglages Wi-Fi et IPv4 depuis la page Nodes, appliqués sous un checkpoint NetworkManager qui

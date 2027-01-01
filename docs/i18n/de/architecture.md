@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 89246d6 -->
+<!-- translated from docs/architecture.md @ f3ef48f -->
 > Übersetzung aus dem Englischen. Bei Abweichungen gilt der [englische Text](../../architecture.md).
 
 # Architektur

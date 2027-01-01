@@ -61,9 +61,9 @@ ComfyUI のモデルフォルダーもここで管理します。
 
 ## Nodes
 
-- **Add node** は 2 台目の Spark 用のワンタイムのペアリングコードを作ります（[install.md](../../install.md#a-second-node-two-sparks-direct-qsfp-link) を参照）。
+- **Add node** は 2 台目の Spark 用のワンタイムのペアリングコードを作ります（[install.md](install.md#a-second-node-two-sparks-direct-qsfp-link) を参照）。
 - **Reconnect** は証明書の有効期間より長く停止していたノードを、同じ ID のまま再ペアリングします。
-- **Network** は Wi-Fi と IPv4 の設定を自動ロールバック付きで変更します（[install.md](../../install.md#node-network-from-the-dashboard-wi-fi-ipv4) を参照）。
+- **Network** は Wi-Fi と IPv4 の設定を自動ロールバック付きで変更します（[install.md](install.md#node-network-from-the-dashboard-wi-fi-ipv4) を参照）。
 - **Manager version** はインストール済みのバージョンを表示し、新しいリリースを確認し、マネージャーとエージェントを自動ロールバック付きのワンクリックで更新します。
 
 ## Alerts

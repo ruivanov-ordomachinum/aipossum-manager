@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 7a7a863 -->
+<!-- translated from public/README.md @ 6c07a26 -->
 > 译自英文。如有出入，以[英文原文](../../../README.md)为准。
 
 # AIPossum Manager for NVIDIA DGX Spark
@@ -21,8 +21,8 @@
 - **网关：** `:4000/v1` 上的 LiteLLM，自带 Postgres，虚拟密钥（创建、轮换、范围限制），带回退的路由和请求日志。
 - **聊天与基准测试：** 测试聊天（直连引擎或经网关，可选通过自建 SearXNG 进行网页搜索），以及速度、大海捞针、
   沙箱中的代码测试、GSM8K、MMLU-Pro 和 IFEval 等基准。
-- **运维：** 温度策略、每晚备份注册表、用于无网安装的离线套件（`scripts/kit.py`）、从签名发布版一键更新管理器和代理
-  （坏版本会自动回滚）、节点网络设置（Wi-Fi/IPv4，带自动回滚）、局域网 HTTPS，使用受名称约束的本地 CA。
+- **运维：** 温度策略、每晚备份（可选加密）、用于无网安装的离线套件（`scripts/kit.py`）、从签名发布版更新管理器和代理，
+  可在仪表盘或控制台进行（坏版本会自动回滚）、节点网络设置（Wi-Fi/IPv4，带自动回滚）、局域网 HTTPS，使用受名称约束的本地 CA。
 
 ## 要求
 
@@ -46,12 +46,12 @@ v0.4.0 之后的发布版在 Assets 中还提供不含镜像的现成安装包�
 
 首个管理员密码在 `~/dgx/admin.pw`（0600）中。仪表盘地址为 `https://localhost:8443`，网关地址为 `http://localhost:4000/v1`；
 使用 `--lan` 时把 `localhost` 换成节点地址。不使用时请通过隧道访问：`ssh -L 8443:127.0.0.1:8443 <用户>@<节点>`。
-升级时运行同一个脚本。自定义设置写在 `~/dgx/cp.local.env` 中。
+升级时运行同一个脚本；升级失败会自动回滚。自定义设置写在 `~/dgx/cp.local.env` 中。
 
 引擎镜像不会公开发布。请在节点上构建：使用 `docker/`，或使用 `scripts/spark/vllm-update.py` 和
 `scripts/spark/build-llamacpp.sh`，然后在 Engines 页面添加。
 
-完整指南见 [`docs/install.md`](../../install.md)（英文），涵盖升级、第二个节点、Windows 上信任 HTTPS 证书以及无网安装。
+完整指南见 [install.md](install.md)，涵盖升级、第二个节点、Windows 上信任 HTTPS 证书以及无网安装。
 
 内部名称（`dgx-cp`、`dgx-agent` 服务，`~/dgx`，`dgx-kit/*` 镜像）早于 AIPossum 这个名字，为兼容现有安装而保留。
 
@@ -81,7 +81,7 @@ bash scripts/gate0.sh               # 接口契约一致性检查
 
 ## 安全
 
-在把节点暴露到你无法控制的网络之前，请先阅读 [SECURITY.md](../../../SECURITY.md)。
+在把节点暴露到你无法控制的网络之前，请先阅读 [SECURITY.md](SECURITY.md)。
 
 ## 致谢
 

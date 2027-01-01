@@ -1,4 +1,4 @@
-<!-- translated from public/SECURITY.md @ 89246d6 -->
+<!-- translated from public/SECURITY.md @ f3ef48f -->
 > Перевод с английского. Если тексты расходятся, верен [английский](../../../SECURITY.md).
 
 # Безопасность

@@ -1,4 +1,4 @@
-<!-- translated from docs/architecture.md @ 7a7a863 -->
+<!-- translated from docs/architecture.md @ f3ef48f -->
 > Traducción del inglés. Si hay diferencias, prevalece el [texto en inglés](../../architecture.md).
 
 # Arquitectura
@@ -81,20 +81,25 @@ benchmark llegan a ellos por el enlace. No se abre nada nuevo en la red local.
   HttpOnly; los scripts usan JWT de corta duración (`dgx-cp admin-token` en el nodo). Los intentos de inicio de sesión
   están limitados.
 - **Agentes:** una CA de clúster dentro del plano de control (`data/pki/`) emite a cada agente un certificado (30 días,
-  renovado automáticamente al 80 %). El emparejamiento usa un código de un solo uso de la página Nodes (15 minutos). Un
-  nodo revocado se rechaza en cada conexión. Un nodo apagado más tiempo que la vigencia de su certificado se vuelve a
-  emparejar con «Reconnect».
-- **HTTPS del panel:** una raíz local aparte (`data/pki/web-ca.pem`) limitada mediante NameConstraints a direcciones
-  privadas, `localhost`, `.local` y el nombre del nodo. Confía en ella una vez en tu PC; el certificado del nodo se
-  vuelve a emitir automáticamente.
+  renovado automáticamente al 80 %). El emparejamiento usa un código de un solo uso de la página Nodes (15 minutos); el
+  código nunca cruza la red, ambos lados demuestran que lo conocen. Un nodo revocado se rechaza en cada conexión. Un
+  nodo apagado más tiempo que la vigencia de su certificado se vuelve a emparejar con «Reconnect».
+- **HTTPS del panel:** una raíz local aparte (`data/pki/web-ca.pem`) limitada por NameConstraints a los nombres del
+  nodo, `localhost` y las redes en las que está el nodo. Confía en ella una vez en tu PC; el certificado del nodo se
+  vuelve a emitir automáticamente. También puedes usar tu propio certificado (`DGX_CP_TLS_CERT`, `DGX_CP_TLS_KEY`).
 - **Clientes de la pasarela:** claves virtuales de LiteLLM, creadas y rotadas en la página de la pasarela. En `:4000`
   viajan sin cifrar; en red es mejor `https://<nodo>:8443/gateway/v1`.
 - **ComfyUI y MCP:** inicio de sesión del panel en el navegador, o una clave de agente por instancia (`dgxk_…`) que solo
   llega a la API por lotes y a `/mcp`.
 - **Secretos en disco:** los tokens de Hugging Face y otros secretos se cifran con AES-GCM (`data/keys/secrets.key`).
-- **Versiones:** los paquetes los firma el propietario; el gestor comprueba la firma antes de una actualización con un clic.
+- **Reglas del nodo:** el agente comprueba cada orden según las reglas propias del nodo en `policy.json` (carpetas
+  permitidas, imágenes, si el panel puede actualizar el agente). Las claves y los archivos del propio gestor están
+  siempre cerrados.
+- **Copias de seguridad:** cifradas con una clave [age](https://age-encryption.org) cuya parte secreta no se guarda en
+  el nodo (`dgx-cp backup-key new`).
+- **Versiones:** los paquetes los firma el propietario; el gestor verifica la firma antes de una actualización con un clic.
 
-Lee [SECURITY.md](../../../SECURITY.md) antes de exponer un nodo a una red que no controlas.
+Lee [SECURITY.md](SECURITY.md) antes de exponer un nodo a una red que no controlas.
 
 ## Ciclo de vida de un modelo
 
@@ -106,8 +111,9 @@ Lee [SECURITY.md](../../../SECURITY.md) antes de exponer un nodo a una red que n
 3. **Ubicación.** El planificador elige un nodo que tenga el motor y memoria libre suficiente (la memoria del GB10 es
    unificada; CUDA necesita memoria *libre*, no *disponible*, así que el agente primero saca de la caché de páginas los
    archivos de pesos almacenados en ella). Prefiere el nodo que ya tiene los pesos.
-4. **Arranque.** El agente inicia el contenedor con los argumentos, montajes y cachés JIT generados e informa de su
-   estado. El plazo de arranque se amplía mientras el motor sigue compilando kernels.
+4. **Arranque.** El agente comprueba la orden según el `policy.json` del nodo, inicia el contenedor con los
+   argumentos, montajes y cachés JIT generados (sin capacidades de Linux adicionales, con `no-new-privileges`) e
+   informa de su estado. El plazo de arranque se amplía mientras el motor sigue compilando kernels.
 5. **Servicio.** Un modelo publicado aparece en la pasarela con su nombre público. Las métricas van a Prometheus.
 6. **Traslado.** Si un nodo deja de enviar latidos durante 30 segundos, sus modelos pasan a `needs_relocation` y se
    trasladan al otro nodo si caben. Cuando el nodo perdido vuelve, se detienen los contenedores que le quedaban.
@@ -116,14 +122,16 @@ Lee [SECURITY.md](../../../SECURITY.md) antes de exponer un nodo a una red que n
 
 ## Operación
 
-- **Instalación y actualización:** `scripts/release.sh` genera un paquete sin conexión; `install.sh` lo instala o
-  actualiza en `~/dgx` como servicios de usuario de systemd. Consulta [install.md](../../install.md).
+- **Instalación y actualización:** `scripts/release.sh` construye un paquete sin conexión; `install.sh` lo instala o
+  actualiza en `~/dgx` como servicios de usuario de systemd. Una actualización fallida se revierte. Consulta
+  [install.md](install.md).
 - **Actualizaciones con un clic:** el gestor consulta GitHub una vez al día en busca de una nueva versión. Un admin
   actualiza desde la página Nodes; si la nueva versión no arranca o el agente no se vuelve a conectar, se restauran la
   versión, los ajustes y el registro anteriores. Los agentes de otros nodos se actualizan desde la misma página y se
   revierten solos.
-- **Copias de seguridad:** el registro y la base de datos de la pasarela se copian cada noche en `data/backups/`
-  (se guardan 14).
+- **Copias de seguridad:** el registro, las claves, la CA del clúster y la base de datos de la pasarela se copian cada
+  noche en `data/backups/` (se guardan 14) y se cifran en cuanto hay una clave de copias; `scripts/spark/restore.sh` las
+  restaura. Consulta [install.md](install.md#backups).
 - **Kit sin conexión:** `scripts/kit.py export|verify|import` copia un paquete, imágenes de motores, pesos y cachés JIT
   ya calientes a un disco externo y los restaura en un nodo sin Internet.
 - **Red del nodo:** ajustes de Wi-Fi e IPv4 desde la página Nodes, aplicados bajo un checkpoint de NetworkManager que

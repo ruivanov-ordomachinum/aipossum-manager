@@ -1,4 +1,4 @@
-<!-- translated from public/README.md @ 7a7a863 -->
+<!-- translated from public/README.md @ 6c07a26 -->
 > Tradução do inglês. Em caso de divergência, vale o [texto em inglês](../../../README.md).
 
 # AIPossum Manager para NVIDIA DGX Spark
@@ -24,10 +24,10 @@ LiteLLM compatível com OpenAI com chaves de API. Telemetria, alertas e um conju
   fallback e registro de requisições.
 - **Chat e benchmark:** chat de teste (direto ou pelo gateway, com busca web opcional pelo seu próprio SearXNG),
   benchmarks de velocidade, “agulha no palheiro”, testes de código em sandbox, GSM8K, MMLU-Pro e IFEval.
-- **Operação:** política térmica, backups noturnos do registro, um kit offline para instalações sem rede
-  (`scripts/kit.py`), atualização do gerenciador e dos agentes com um clique a partir de versões assinadas (uma versão
-  com defeito é revertida), configurações de rede dos nós (Wi-Fi/IPv4 com reversão automática), HTTPS na rede local com
-  uma CA local restrita por nomes.
+- **Operação:** política térmica, backups noturnos (criptografados se você quiser), um kit offline para instalações sem
+  rede (`scripts/kit.py`), atualização do gerenciador e dos agentes a partir de versões assinadas, pelo painel ou pelo
+  console (uma versão com defeito é revertida), configurações de rede dos nós (Wi-Fi/IPv4 com reversão automática),
+  HTTPS na rede local com uma CA local limitada por nomes.
 
 ## Requisitos
 
@@ -53,13 +53,13 @@ As versões posteriores à v0.4.0 também trazem em Assets um pacote pronto sem 
 
 A primeira senha de administrador está em `~/dgx/admin.pw` (0600). O painel fica em `https://localhost:8443` e o
 gateway em `http://localhost:4000/v1`; com `--lan`, troque `localhost` pelo endereço do nó. Sem essa opção, use um
-túnel: `ssh -L 8443:127.0.0.1:8443 <usuário>@<nó>`. Para atualizar, use o mesmo script. Suas próprias configurações
+túnel: `ssh -L 8443:127.0.0.1:8443 <usuário>@<nó>`. Para atualizar, use o mesmo script; uma atualização que falha é revertida. Suas próprias configurações
 ficam em `~/dgx/cp.local.env`.
 
 As imagens dos motores não são publicadas. Compile-as no nó, a partir de `docker/` ou com
 `scripts/spark/vllm-update.py` e `scripts/spark/build-llamacpp.sh`, e depois adicione-as na página Engines.
 
-O guia completo está em [`docs/install.md`](../../install.md) (em inglês): atualizações, um segundo nó, confiança HTTPS
+O guia completo está em [install.md](install.md): atualizações, um segundo nó, confiança HTTPS
 no Windows e instalação sem rede.
 
 Os nomes internos (serviços `dgx-cp` e `dgx-agent`, `~/dgx`, imagens `dgx-kit/*`) são anteriores ao nome AIPossum e
@@ -92,7 +92,7 @@ bash scripts/gate0.sh               # verificações de consistência dos contra
 
 ## Segurança
 
-Leia o [SECURITY.md](../../../SECURITY.md) antes de expor um nó a uma rede que você não controla.
+Leia o [SECURITY.md](SECURITY.md) antes de expor um nó a uma rede que você não controla.
 
 ## Agradecimentos
 
