@@ -1,9 +1,9 @@
-<!-- translated from public/README.md @ 6c07a26 -->
+<!-- translated from public/README.md @ f1cd1c3 -->
 > Traduzione dall’inglese. In caso di differenze vale il [testo inglese](../../../README.md).
 
 # AIPossum Manager per NVIDIA DGX Spark
 
-Un piano di controllo self-hosted per eseguire e servire LLM su una o due macchine NVIDIA DGX Spark (GB10). Offre una
+Un piano di controllo self-hosted per eseguire LLM e ComfyUI su una o due macchine NVIDIA DGX Spark (GB10). Offre una
 dashboard web, la gestione del ciclo di vita dei modelli, motori vLLM e llama.cpp isolati in container e un gateway
 LiteLLM compatibile con OpenAI con chiavi API. Telemetria, avvisi e una suite di benchmark sono inclusi.
 
@@ -19,6 +19,7 @@ LiteLLM compatibile con OpenAI con chiavi API. Telemetria, avvisi e una suite di
   prima dell’avvio, spostamento automatico se un nodo si perde, repliche su due nodi, modelli protetti.
 - **Motori:** vLLM e llama.cpp come immagini container compilate per GB10 (`docker/`), più la decodifica speculativa
   (draft DFlash/DSpark/EAGLE). Lo script `scripts/spark/vllm-update.py` aggiunge una nuova release o nightly di vLLM con un solo comando.
+- **ComfyUI:** generazione di immagini e video accanto ai tuoi LLM, dietro lo stesso accesso, con un server MCP per gli agenti IA. [Dettagli più sotto](#comfyui).
 - **Libreria dei pesi:** inventario, download ed eliminazione dei pesi per nodo; i token Hugging Face sono salvati cifrati.
 - **Gateway:** LiteLLM su `:4000/v1` con un proprio Postgres, chiavi virtuali (creazione, rotazione, limiti), route con
   fallback e registro delle richieste.
@@ -28,6 +29,23 @@ LiteLLM compatibile con OpenAI con chiavi API. Telemetria, avvisi e una suite di
   (`scripts/kit.py`), aggiornamento del manager e degli agenti da release firmate, dalla dashboard o dalla console (una
   versione difettosa viene annullata), impostazioni di rete dei nodi (Wi-Fi/IPv4 con ripristino automatico), HTTPS in
   LAN con una CA locale limitata per nomi.
+
+## ComfyUI
+
+La generazione di immagini e video funziona sotto lo stesso manager dei tuoi LLM:
+
+- **Si avvia e si arresta come un modello**, sul nodo che scegli. Tu indichi quanta memoria riservargli e il manager la conta
+  insieme a quella degli LLM prima di ogni avvio.
+- **Si apre dietro l’accesso alla dashboard** su `https://<nodo>:8444/<nome del modello>/`, per operatori e amministratori.
+- **I file dei modelli** sono nella pagina Weights: ordinati per categoria, scaricati da Hugging Face, Civitai o da un link. La
+  pagina mostra anche quali modelli mancano ai tuoi workflow salvati.
+- **Gli agenti IA** usano il server MCP integrato su `https://<nodo>:8444/mcp`: eseguono i tuoi workflow salvati con nuovi prompt e
+  impostazioni, mettono in coda serie di esecuzioni e raccolgono i risultati. Una chiave agente dà accesso solo alla
+  generazione, non alle pagine di ComfyUI.
+
+Per configurarlo, esegui `bash scripts/spark/build-comfyui.sh` sul nodo (circa 10 minuti) e aggiungi l’immagine nella pagina Engines.
+Poi imposta la cartella dei modelli nella pagina Weights e crea un modello con il motore `comfyui`. ComfyUI-Manager non è
+incluso, quindi i nodi personalizzati richiedono una tua immagine. Dettagli: [comfyui.md](comfyui.md).
 
 ## Requisiti
 
@@ -57,7 +75,7 @@ tunnel: `ssh -L 8443:127.0.0.1:8443 <utente>@<nodo>`. Per aggiornare si usa lo s
 vanno in `~/dgx/cp.local.env`.
 
 Le immagini dei motori non vengono pubblicate. Compilale sul nodo, da `docker/` oppure con
-`scripts/spark/vllm-update.py` e `scripts/spark/build-llamacpp.sh`, poi aggiungile nella pagina Engines.
+`vllm-update.py`, `build-llamacpp.sh` e `build-comfyui.sh` in `scripts/spark/`, poi aggiungile nella pagina Engines.
 
 La guida completa è in [install.md](install.md): aggiornamenti, un secondo nodo, fiducia
 HTTPS su Windows e installazione senza rete.

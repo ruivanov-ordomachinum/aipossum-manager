@@ -1,10 +1,10 @@
-<!-- translated from public/README.md @ 6c07a26 -->
+<!-- translated from public/README.md @ f1cd1c3 -->
 > Übersetzung aus dem Englischen. Bei Abweichungen gilt der [englische Text](../../../README.md).
 
 # AIPossum Manager für NVIDIA DGX Spark
 
-Eine selbst gehostete Steuerzentrale, um LLMs auf einem oder zwei NVIDIA DGX Spark (GB10) zu betreiben und
-bereitzustellen. Sie erhalten ein Web-Dashboard, die Verwaltung des Modell-Lebenszyklus, isolierte vLLM- und
+Eine selbst gehostete Steuerzentrale, um LLMs und ComfyUI auf einem oder zwei NVIDIA DGX Spark (GB10) zu
+betreiben. Sie erhalten ein Web-Dashboard, die Verwaltung des Modell-Lebenszyklus, isolierte vLLM- und
 llama.cpp-Engines in Containern und ein OpenAI-kompatibles LiteLLM-Gateway mit API-Schlüsseln. Telemetrie, Alarme
 und eine Benchmark-Suite sind enthalten.
 
@@ -20,6 +20,7 @@ und eine Benchmark-Suite sind enthalten.
   Speicherprüfung vor dem Start, automatischer Umzug bei Ausfall eines Knotens, Replikate auf zwei Knoten, geschützte Modelle.
 - **Engines:** vLLM und llama.cpp als für GB10 gebaute Container-Images (`docker/`), dazu spekulatives Decoding
   (DFlash/DSpark/EAGLE-Drafts). Das Skript `scripts/spark/vllm-update.py` fügt ein neues vLLM-Release oder Nightly mit einem Befehl hinzu.
+- **ComfyUI:** Bild- und Videoerzeugung neben Ihren LLMs, hinter derselben Anmeldung, mit einem MCP-Server für KI-Agenten. [Mehr dazu unten](#comfyui).
 - **Gewichte-Bibliothek:** Modellgewichte je Knoten erfassen, herunterladen und löschen; Hugging-Face-Tokens werden verschlüsselt gespeichert.
 - **Gateway:** LiteLLM auf `:4000/v1` mit eigenem Postgres, virtuelle Schlüssel (anlegen, rotieren, einschränken),
   Routen mit Fallback und ein Anfrageprotokoll.
@@ -29,6 +30,23 @@ und eine Benchmark-Suite sind enthalten.
   Installationen ohne Netz (`scripts/kit.py`), Updates von Manager und Agenten aus signierten Releases, über das
   Dashboard oder die Konsole (eine defekte Version wird zurückgerollt), Netzwerkeinstellungen der Knoten (WLAN/IPv4 mit
   automatischem Rollback), HTTPS im LAN mit einer namensbeschränkten lokalen CA.
+
+## ComfyUI
+
+Bild- und Videoerzeugung läuft unter demselben Manager wie Ihre LLMs:
+
+- **Startet und stoppt wie ein Modell**, auf dem Knoten Ihrer Wahl. Sie legen fest, wie viel Speicher dafür reserviert wird, und
+  der Manager rechnet das vor jedem Start zusammen mit den LLMs ein.
+- **Öffnet sich hinter der Dashboard-Anmeldung** unter `https://<Knoten>:8444/<Modellname>/`, für Operatoren und Administratoren.
+- **Modelldateien** finden Sie auf der Seite Weights: nach Kategorie sortiert, geladen von Hugging Face, Civitai oder über einen
+  Link. Die Seite zeigt auch, welche Modelle Ihren gespeicherten Workflows fehlen.
+- **KI-Agenten** nutzen den eingebauten MCP-Server unter `https://<Knoten>:8444/mcp`: Sie starten Ihre gespeicherten Workflows mit
+  neuen Prompts und Einstellungen, reihen Serien ein und holen die Ergebnisse ab. Ein Agentenschlüssel erlaubt nur die
+  Erzeugung, nicht den Zugriff auf die ComfyUI-Seiten.
+
+Zum Einrichten führen Sie auf dem Knoten `bash scripts/spark/build-comfyui.sh` aus (etwa 10 Minuten) und fügen das Image auf der Seite
+Engines hinzu. Legen Sie dann auf der Seite Weights den Modellordner fest und erstellen Sie ein Modell mit der Engine `comfyui`.
+ComfyUI-Manager ist nicht enthalten, eigene Nodes brauchen daher ein eigenes Image. Einzelheiten: [comfyui.md](comfyui.md).
 
 ## Voraussetzungen
 
@@ -57,7 +75,7 @@ das Gateway unter `http://localhost:4000/v1`; mit `--lan` ersetzen Sie `localhos
 Ohne `--lan` verwenden Sie einen Tunnel: `ssh -L 8443:127.0.0.1:8443 <user>@<knoten>`. Aktualisiert wird mit demselben Skript; ein fehlgeschlagenes Update wird zurückgerollt. Eigene Einstellungen gehören in `~/dgx/cp.local.env`.
 
 Engine-Images werden nicht veröffentlicht. Bauen Sie sie auf dem Knoten, aus `docker/` oder mit
-`scripts/spark/vllm-update.py` und `scripts/spark/build-llamacpp.sh`, und fügen Sie sie dann auf der Seite Engines hinzu.
+`vllm-update.py`, `build-llamacpp.sh` und `build-comfyui.sh` aus `scripts/spark/`, und fügen Sie sie dann auf der Seite Engines hinzu.
 
 Die vollständige Anleitung steht in [install.md](install.md): Updates, ein zweiter Knoten,
 HTTPS-Vertrauen unter Windows und Installation ohne Netz.

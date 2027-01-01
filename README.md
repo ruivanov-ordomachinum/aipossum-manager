@@ -2,7 +2,7 @@
 
 **English** · [Русский](docs/i18n/ru/README.md) · [Deutsch](docs/i18n/de/README.md) · [Français](docs/i18n/fr/README.md) · [Español](docs/i18n/es/README.md) · [Italiano](docs/i18n/it/README.md) · [Português](docs/i18n/pt/README.md) · [中文](docs/i18n/zh/README.md) · [日本語](docs/i18n/ja/README.md) · [한국어](docs/i18n/ko/README.md)
 
-A self-hosted control plane for running and serving LLMs on one or two NVIDIA DGX Spark (GB10) machines.
+A self-hosted control plane for running LLMs and ComfyUI on one or two NVIDIA DGX Spark (GB10) machines.
 You get a web dashboard, model lifecycle management, isolated vLLM and llama.cpp engines in containers, and an
 OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchmark suite are included.
 
@@ -18,6 +18,7 @@ OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchma
   before start, automatic relocation when a node is lost, replicas across two nodes, protected models.
 - **Engines:** vLLM and llama.cpp as container images built for GB10 (`docker/`), plus speculative decoding
   (DFlash/DSpark/EAGLE drafts). The `scripts/spark/vllm-update.py` script adds a new vLLM release or nightly in one command.
+- **ComfyUI:** image and video generation next to your LLMs, behind the same sign-in, with an MCP server for AI agents. [More below](#comfyui).
 - **Weights library:** scan, download and delete model weights per node; Hugging Face tokens are stored encrypted.
 - **Gateway:** LiteLLM on `:4000/v1` with its own Postgres, virtual keys (create, rotate, scopes), routes with
   fallback and a request log.
@@ -26,6 +27,22 @@ OpenAI-compatible LiteLLM gateway with API keys. Telemetry, alerts and a benchma
 - **Operations:** thermal policy, nightly backups (optionally encrypted), an offline kit for air-gapped installs (`scripts/kit.py`),
   manager and agent updates from signed releases, from the dashboard or the console (a broken version is rolled back), node network settings
   (Wi-Fi/IPv4 with automatic rollback), HTTPS on the LAN with a name-constrained local CA.
+
+## ComfyUI
+
+Image and video generation runs under the same manager as your LLMs:
+
+- **Starts and stops like a model**, on the node you choose. You set how much memory to keep for it, and the manager counts that
+  together with the LLMs before it starts anything.
+- **Opens behind the dashboard sign-in** at `https://<node>:8444/<model name>/`, for operators and admins.
+- **Model files** are on the Weights page: sorted by category, downloaded from Hugging Face, Civitai or a link. The page also
+  shows which models your saved workflows are missing.
+- **AI agents** use the built-in MCP server at `https://<node>:8444/mcp`: they run your saved workflows with new prompts and
+  settings, queue batches and collect the results. An agent key gives access to generation only, not to the ComfyUI pages.
+
+To set it up, run `bash scripts/spark/build-comfyui.sh` on the node (about 10 minutes) and add the image on the Engines page. Then set the
+models folder on the Weights page and create a model with the `comfyui` engine. ComfyUI-Manager is not included, so custom
+nodes need your own image. Details: [`docs/comfyui.md`](docs/comfyui.md).
 
 ## Requirements
 
@@ -54,7 +71,7 @@ the gateway at `http://localhost:4000/v1`; with `--lan`, replace `localhost` wit
 `ssh -L 8443:127.0.0.1:8443 <user>@<node>`. Run the same script to upgrade; a failed upgrade rolls back. Your own settings go in `~/dgx/cp.local.env`.
 
 Engine images are not published. Build them on the node, either from `docker/` or with
-`scripts/spark/vllm-update.py` and `scripts/spark/build-llamacpp.sh`, then add them on the Engines page.
+`scripts/spark/vllm-update.py`, `build-llamacpp.sh` and `build-comfyui.sh` in `scripts/spark/`, then add them on the Engines page.
 
 The full guide is in [`docs/install.md`](docs/install.md). It covers upgrades, a second node, HTTPS trust on
 Windows and an air-gapped install.
