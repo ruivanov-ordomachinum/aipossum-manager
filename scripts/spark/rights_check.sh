@@ -32,7 +32,11 @@ else echo "--    ComfyUI: образа нет"; fi
 V=${VLLM_IMAGE:-$(img '^dgx-kit/vllm:|^vllm/vllm-openai:')}
 if [ -n "$V" ]; then
   echo "      vLLM ($V): загрузка маленькой модели, несколько минут"
-  out=$(VLLM_IMAGE=$V PORT=${PORT:-18950} GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.07} bash "$HERE/vllm_smoke.sh" container 2>&1)
+  # веса теста — во временном каталоге: контейнер пишет их от root, поэтому и стирает их контейнер (spark-2, 2027-01-01)
+  mkdir -p "$HOME/.cache"; W=$(mktemp -d "$HOME/.cache/rights-check.XXXXXX")
+  out=$(VLLM_IMAGE=$V HF_CACHE=$W PORT=${PORT:-18950} GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.07} bash "$HERE/vllm_smoke.sh" container 2>&1)
+  docker run --rm --network none -v "$W:/w" --entrypoint find "$V" /w -mindepth 1 -delete >/dev/null 2>&1
+  rmdir "$W" || echo "      не убран каталог $W"
   grep -q '"result": "PASS"' <<<"$out" && ok "vLLM ($V) поднял модель и ответил" || no "vLLM ($V)" "$out"
 else echo "--    vLLM: образа нет"; fi
 echo
